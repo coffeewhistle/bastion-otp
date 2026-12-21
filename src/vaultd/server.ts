@@ -418,9 +418,23 @@ export async function createVaultHttpServer(opts: {
             sendJson(res, 400, { error: "Missing preparedIntentId" });
             return;
           }
+          const prepared = store.getIntentById(parsed.preparedIntentId);
+          if (prepared && prepared.status === "prepared") {
+            // Re-check caps at promotion: prepared quotes may have been taken before other spend landed.
+            const recheck = checkSpendAndIdentityPolicy({
+              policy,
+              executor: "isolated_checkout",
+              requestedAmountCents: prepared.maxAmountCents,
+              currentRolling24hCents: store.sumRolling24hSpendCents(Date.now(), prepared.id),
+            });
+            if (!recheck.allowed) {
+              sendJson(res, 403, { error: recheck.reason });
+              return;
+            }
+          }
           const promoted = store.promotePreparedIntentToPending(parsed.preparedIntentId, policy.intentTtlSeconds);
           if (!promoted) {
-            sendJson(res, 404, { error: "Prepared intent not found or already used" });
+            sendJson(res, 404, { error: "Prepared intent not found, expired, or already used" });
             return;
           }
           const out = serializeIntentForClient(promoted);
