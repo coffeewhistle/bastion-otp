@@ -9,6 +9,10 @@ function formatResult(data: unknown, isError = false) {
   };
 }
 
+function isTerminalFailureStatus(status: string): boolean {
+  return status === "failed" || status === "denied" || status === "expired" || status === "cancelled";
+}
+
 export function createBastionMcpServer(client: VaultBridgeClient): McpServer {
   const server = new McpServer({ name: "bastion-otp", version: "0.1.0" });
 
@@ -37,13 +41,19 @@ export function createBastionMcpServer(client: VaultBridgeClient): McpServer {
         expectedDomain: z.string().min(3).max(120),
         maxAmountCents: z.number().int().positive().describe("Exact maximum charge in integer USD cents"),
         memo: z.string().max(120).optional(),
+        wait: z
+          .boolean()
+          .default(true)
+          .describe(
+            "Wait briefly for approval before returning. Set false to return approvalUrl immediately (e.g. for mobile/chat approval), then poll with vault_check_intent.",
+          ),
       }),
     },
-    async ({ summary, ...params }) => {
+    async ({ summary, wait, ...params }) => {
       try {
-        const out = await client.stageAndWait({ executor: "virtual_card", summary, params });
+        const out = await client.stageAndWait({ executor: "virtual_card", summary, params }, { wait });
         if (!out.online) return formatResult(out.message, true);
-        return formatResult(out.intent, out.intent.status === "failed" || out.intent.status === "denied");
+        return formatResult(out.intent, isTerminalFailureStatus(out.intent.status));
       } catch (err) {
         return formatResult(err instanceof Error ? err.message : String(err), true);
       }
@@ -88,18 +98,27 @@ export function createBastionMcpServer(client: VaultBridgeClient): McpServer {
       inputSchema: z.object({
         preparedIntentId: z.string().min(1),
         summary: z.string().min(1).max(160),
+        wait: z
+          .boolean()
+          .default(true)
+          .describe(
+            "Wait briefly for approval before returning. Set false to return approvalUrl immediately (e.g. for mobile/chat approval), then poll with vault_check_intent.",
+          ),
       }),
     },
-    async ({ preparedIntentId, summary }) => {
+    async ({ preparedIntentId, summary, wait }) => {
       try {
-        const out = await client.stageAndWait({
-          executor: "isolated_checkout",
-          mode: "execute",
-          preparedIntentId,
-          summary,
-        });
+        const out = await client.stageAndWait(
+          {
+            executor: "isolated_checkout",
+            mode: "execute",
+            preparedIntentId,
+            summary,
+          },
+          { wait },
+        );
         if (!out.online) return formatResult(out.message, true);
-        return formatResult(out.intent, out.intent.status !== "completed");
+        return formatResult(out.intent, isTerminalFailureStatus(out.intent.status));
       } catch (err) {
         return formatResult(err instanceof Error ? err.message : String(err), true);
       }
@@ -120,13 +139,19 @@ export function createBastionMcpServer(client: VaultBridgeClient): McpServer {
         authScheme: z.string().default("Bearer"),
         headers: z.record(z.string(), z.string()).optional(),
         body: z.string().max(100_000).optional(),
+        wait: z
+          .boolean()
+          .default(true)
+          .describe(
+            "Wait briefly for approval before returning. Set false to return approvalUrl immediately (e.g. for mobile/chat approval), then poll with vault_check_intent.",
+          ),
       }),
     },
-    async ({ summary, ...params }) => {
+    async ({ summary, wait, ...params }) => {
       try {
-        const out = await client.stageAndWait({ executor: "secret_http", summary, params });
+        const out = await client.stageAndWait({ executor: "secret_http", summary, params }, { wait });
         if (!out.online) return formatResult(out.message, true);
-        return formatResult(out.intent, out.intent.status !== "completed");
+        return formatResult(out.intent, isTerminalFailureStatus(out.intent.status));
       } catch (err) {
         return formatResult(err instanceof Error ? err.message : String(err), true);
       }

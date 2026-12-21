@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -100,6 +101,130 @@ describe("bastion-mcp Disposable Sidecar & Live Bridge", () => {
       await vault.close();
       store.close();
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("returns pending intent + approvalUrl immediately when wait=false (for mobile/chat approvals)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bastion-mcp-nowait-"));
+    const store = new VaultStore(join(dir, "vault.db"), randomBytes(32));
+    store.enrollTotp("operator", generateTotpSecretBase32());
+
+    const vault = await createVaultHttpServer({
+      store,
+      policy: parsePolicyConfig({
+        publicBaseUrl: "https://vault.home.ts.net",
+        maxPerTransactionCents: 5000,
+        maxRolling24hCents: 10000,
+        requireTailscaleIdentity: false,
+      }),
+      clientBearerToken: "tok_live",
+      browserProfileDir: join(dir, "pw"),
+      port: 0,
+    });
+
+    try {
+      const bridge = new VaultBridgeClient({
+        vaultBaseUrl: vault.localBaseUrl,
+        clientBearerToken: "tok_live",
+        waitTimeoutMs: 10_000,
+      });
+
+      const t0 = performance.now();
+      const res = await bridge.stageAndWait(
+        {
+          executor: "virtual_card",
+          summary: "Mobile approval test",
+          params: {
+            merchantLabel: "Test",
+            expectedDomain: "example.com",
+            maxAmountCents: 100,
+          },
+        },
+        { wait: false },
+      );
+
+      expect(performance.now() - t0).toBeLessThan(2000);
+      expect(res.online).toBe(true);
+      if (res.online) {
+        expect(res.intent.status).toBe("pending");
+        expect(res.intent.approvalUrl).toContain("https://vault.home.ts.net/approve/");
+      }
+    } finally {
+      await vault.close();
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("falls back to returning the pending intent + approvalUrl when /wait returns HTTP 502", async () => {
+    const mockProxy = createServer((req, res) => {
+      if (req.method === "POST" && req.url === "/api/intents") {
+        res.writeHead(201, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            intentId: "int_502_test",
+            status: "pending",
+            executor: "virtual_card",
+            summary: "Proxy 502 test",
+            maxAmountCents: 100,
+            approvalUrl: "https://vault.home.ts.net/approve/tok123",
+            expiresAtMs: Date.now() + 600_000,
+            result: null,
+            error: null,
+          }),
+        );
+        return;
+      }
+      if (req.method === "GET" && req.url?.startsWith("/api/intents/int_502_test/wait")) {
+        res.writeHead(502, { "Content-Type": "text/plain" });
+        res.end("Bad Gateway");
+        return;
+      }
+      if (req.method === "GET" && req.url === "/api/intents/int_502_test") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            intentId: "int_502_test",
+            status: "pending",
+            executor: "virtual_card",
+            summary: "Proxy 502 test",
+            maxAmountCents: 100,
+            approvalUrl: "https://vault.home.ts.net/approve/tok123",
+            expiresAtMs: Date.now() + 600_000,
+            result: null,
+            error: null,
+          }),
+        );
+        return;
+      }
+      res.writeHead(404).end();
+    });
+
+    await new Promise<void>((resolve) => mockProxy.listen(0, "127.0.0.1", resolve));
+    const addr = mockProxy.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+
+    try {
+      const bridge = new VaultBridgeClient({
+        vaultBaseUrl: `http://127.0.0.1:${port}`,
+        clientBearerToken: "tok_live",
+        waitTimeoutMs: 5000,
+      });
+
+      const res = await bridge.stageAndWait({
+        executor: "virtual_card",
+        summary: "Proxy 502 test",
+        params: { merchantLabel: "Test", expectedDomain: "example.com", maxAmountCents: 100 },
+      });
+
+      expect(res.online).toBe(true);
+      if (res.online) {
+        expect(res.intent.status).toBe("pending");
+        expect(res.intent.intentId).toBe("int_502_test");
+        expect(res.intent.approvalUrl).toBe("https://vault.home.ts.net/approve/tok123");
+      }
+    } finally {
+      await new Promise<void>((resolve) => mockProxy.close(() => resolve()));
     }
   });
 });

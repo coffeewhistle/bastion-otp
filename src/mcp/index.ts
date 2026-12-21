@@ -5,9 +5,13 @@ import { createBastionMcpServer } from "./server.js";
 
 async function main(): Promise<void> {
   const autoOpen = (process.env.BASTION_AUTO_OPEN ?? "true").toLowerCase() !== "false";
+  const rawWaitMs = process.env.BASTION_WAIT_TIMEOUT_MS;
+  const parsedWaitMs = rawWaitMs !== undefined ? Number.parseInt(rawWaitMs, 10) : Number.NaN;
+  const waitTimeoutMs = Number.isFinite(parsedWaitMs) && parsedWaitMs >= 0 ? parsedWaitMs : undefined;
   const client = new VaultBridgeClient({
     vaultBaseUrl: process.env.BASTION_VAULT_URL ?? "",
     clientBearerToken: process.env.BASTION_CLIENT_TOKEN ?? "",
+    waitTimeoutMs,
     onApprovalUrl: autoOpen ? openUrlInDesktopBrowser : undefined,
   });
 

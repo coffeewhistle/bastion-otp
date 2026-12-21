@@ -73,7 +73,7 @@ export class VaultBridgeClient {
     this.baseUrl = opts.vaultBaseUrl.replace(/\/+$/, "");
     this.token = opts.clientBearerToken;
     this.connectTimeoutMs = opts.connectTimeoutMs ?? 2000;
-    this.waitTimeoutMs = opts.waitTimeoutMs ?? 85_000;
+    this.waitTimeoutMs = opts.waitTimeoutMs ?? 25_000;
     this.onApprovalUrl = opts.onApprovalUrl;
   }
 
@@ -132,9 +132,10 @@ export class VaultBridgeClient {
     return { online: true, intent: body as unknown as ClientIntentView };
   }
 
-  async stageAndWait(payload: Record<string, unknown>): Promise<
-    { online: true; intent: ClientIntentView } | { online: false; message: string }
-  > {
+  async stageAndWait(
+    payload: Record<string, unknown>,
+    opts?: { wait?: boolean },
+  ): Promise<{ online: true; intent: ClientIntentView } | { online: false; message: string }> {
     const staged = await this.stageOnly(payload);
     if (!staged.online) return staged;
 
@@ -142,20 +143,33 @@ export class VaultBridgeClient {
       this.onApprovalUrl?.(staged.intent.approvalUrl);
     }
 
-    let waitRes: Response;
+    const shouldWait = opts?.wait ?? true;
+    if (!shouldWait || this.waitTimeoutMs <= 0 || staged.intent.status !== "pending") {
+      return staged;
+    }
+
     try {
-      waitRes = await fetch(
+      const waitRes = await fetch(
         `${this.baseUrl}/api/intents/${encodeURIComponent(staged.intent.intentId)}/wait?timeoutMs=${this.waitTimeoutMs}`,
         {
           headers: { Authorization: `Bearer ${this.token}` },
           signal: AbortSignal.timeout(this.waitTimeoutMs + 5000),
         },
       );
-    } catch (err) {
-      return this.offlineMessage(err instanceof Error ? err.message : "connection lost while waiting");
+      if (waitRes.ok) {
+        const waited = (await parseJsonSafe(waitRes)) as unknown as ClientIntentView;
+        return { online: true, intent: waited };
+      }
+    } catch {
+      // Proxy timeout (e.g. Tailscale Serve 502) or transient disconnect while waiting:
+      // fall through and return the latest/staged pending intent so the caller gets approvalUrl.
     }
-    const waited = (await parseJsonSafe(waitRes)) as unknown as ClientIntentView;
-    return { online: true, intent: waited };
+
+    try {
+      return { online: true, intent: await this.getIntent(staged.intent.intentId) };
+    } catch {
+      return staged;
+    }
   }
 
   async getIntent(intentId: string): Promise<ClientIntentView> {
