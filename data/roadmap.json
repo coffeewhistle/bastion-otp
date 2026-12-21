@@ -61,7 +61,7 @@
         },
         {
           "slug": "mcp-stdio-e2e-test",
-          "status": "open",
+          "status": "done",
           "tier": 1,
           "title": "Add full stdio MCP protocol integration test",
           "summary": "Spawn the compiled dist/mcp/index.js over real stdio with an MCP client to verify tools/list and offline fast-fail end-to-end.",
