@@ -52,6 +52,15 @@ describe("virtual_card & secret_http executors", () => {
         return;
       }
 
+      if (req.url?.startsWith("/echo-then-cut")) {
+        // Earlier echoes shrink when redacted; the last copy is cut off by the read limit.
+        const secret = "cf_live_token_xyz987_abcdefghijklmnop";
+        const pad = Number(new URL(req.url, "http://x").searchParams.get("pad"));
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end(`${secret} ${secret} ${secret} ${"B".repeat(pad)}${secret}${"C".repeat(400)}`);
+        return;
+      }
+
       if (req.url?.startsWith("/straddle")) {
         // Place the secret so that it crosses the 1 KiB test cap boundary.
         const secret = "cf_live_token_xyz987";
@@ -254,6 +263,20 @@ describe("virtual_card & secret_http executors", () => {
     expect(Buffer.byteLength(res.bodyText, "utf8")).toBe(SECRET_HTTP_MAX_RESPONSE_BYTES);
   });
 
+  it("never leaks a cut-off secret when earlier redactions shrink the text", async () => {
+    const secret = "cf_live_token_xyz987_abcdefghijklmnop";
+    for (let pad = 0; pad < 200; pad++) {
+      const res = await executeSecretHttp({
+        secretValue: secret,
+        allowedHosts: [new URL(baseUrl).host],
+        maxResponseBytes: 200,
+        input: { secretAlias: "cloudflare", method: "GET", url: `${baseUrl}/echo-then-cut?pad=${pad}` },
+      });
+      expect(res.truncated).toBe(true);
+      expect(res.bodyText, `pad=${pad}`).not.toContain(secret.slice(0, 4));
+    }
+  });
+
   it("never leaks a fragment of a secret that straddles the truncation boundary", async () => {
     const host = new URL(baseUrl).host;
     const secret = "cf_live_token_xyz987";
@@ -265,8 +288,8 @@ describe("virtual_card & secret_http executors", () => {
     });
     expect(res.truncated).toBe(true);
     expect(Buffer.byteLength(res.bodyText, "utf8")).toBeLessThanOrEqual(1024);
-    // The cut lands inside the redaction marker, never inside the raw secret.
-    expect(res.bodyText.endsWith("[REDA")).toBe(true);
+    // Everything before the secret that survives is upstream padding (or part of the redaction marker).
+    expect(res.bodyText).toMatch(/^B+[[\]A-Z]*$/);
     // No prefix of the secret (>= 4 chars) may survive anywhere in the output.
     for (let len = 4; len <= secret.length; len++) {
       expect(res.bodyText).not.toContain(secret.slice(0, len));

@@ -168,14 +168,18 @@ export async function executeSecretHttp(params: {
     signal: AbortSignal.timeout(20_000),
   });
 
-  // Read a little past the cap so a secret straddling the cut point is still fully visible to
-  // the redactor; the redacted text is then truncated, never the raw text.
+  // Read a little past the cap so a secret straddling the cut point is still fully visible to the
+  // redactor; the redacted text is then truncated, never the raw text. When the read itself was cut
+  // short, its last bytes may hold an incomplete secret the redactor cannot recognize, and earlier
+  // redactions shrink the text enough to pull that fragment back under the cap. So the final `margin`
+  // bytes are always dropped (+4 covers a multi-byte character split by the cut).
   const cap = params.maxResponseBytes ?? SECRET_HTTP_MAX_RESPONSE_BYTES;
-  const margin = longestRedactionVariantBytes(secretsToRedact);
+  const margin = longestRedactionVariantBytes(secretsToRedact) + 4;
   const { bytes, overflow } = await readBodyCapped(res, cap + margin);
-  const redacted = redactSecrets(bytes.toString("utf8"), secretsToRedact);
-  const redactedBytes = Buffer.from(redacted, "utf8");
-  const truncated = overflow || redactedBytes.length > cap;
-  const bodyText = redactedBytes.length > cap ? redactedBytes.subarray(0, cap).toString("utf8") : redacted;
+  const redactedBytes = Buffer.from(redactSecrets(bytes.toString("utf8"), secretsToRedact), "utf8");
+  const safeLength = overflow ? Math.max(0, redactedBytes.length - margin) : redactedBytes.length;
+  const keep = Math.min(cap, safeLength);
+  const truncated = overflow || keep < redactedBytes.length;
+  const bodyText = redactedBytes.subarray(0, keep).toString("utf8");
   return { status: res.status, bodyText, truncated };
 }
