@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runAdminCommand } from "../src/admin/cli.js";
+import { VaultStore } from "../src/vaultd/db/store.js";
 import { generateTotpCode, generateTotpSecretBase32 } from "../src/vaultd/crypto/totp.js";
 
 describe("bastion-admin CLI operations", () => {
@@ -52,5 +53,31 @@ describe("bastion-admin CLI operations", () => {
 
     const auditOut = await runAdminCommand(["audit-verify"], { dataDir: dir, keyFile });
     expect(auditOut).toContain("Audit chain intact");
+  });
+  it("reads secret and card values from stdin so they never appear in argv", async () => {
+    await runAdminCommand(["secret-set", "svc", "-", "api.example.com"], {
+      dataDir: dir,
+      keyFile,
+      readStdin: async () => "tok_from_stdin_123\n",
+    });
+    const cardOut = await runAdminCommand(["card-set", "-"], {
+      dataDir: dir,
+      keyFile,
+      readStdin: async () => "4111-2222-3333-4444 08 2029 987 Stdin Card\n",
+    });
+    expect(cardOut).toContain("4444");
+    expect(cardOut).not.toContain("987");
+
+    const store = new VaultStore(join(dir, "vault.db"), Buffer.from(readFileSync(keyFile, "utf8").trim(), "hex"));
+    try {
+      expect(store.getSecretValue("svc")?.value).toBe("tok_from_stdin_123");
+      const card = JSON.parse(store.getSecretValue("__static_capped_card")!.value) as Record<string, string>;
+      expect(card).toMatchObject({ pan: "4111222233334444", cvv: "987", expYear: "2029", label: "Stdin Card" });
+    } finally {
+      store.close();
+    }
+    await expect(
+      runAdminCommand(["secret-set", "empty", "-"], { dataDir: dir, keyFile, readStdin: async () => "\n" }),
+    ).rejects.toThrow(/Usage/);
   });
 });

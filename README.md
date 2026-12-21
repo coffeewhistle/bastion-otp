@@ -116,7 +116,7 @@ pct exec -it 240 -- bastion-admin enroll --account admin
 pct exec 240 -- bastion-admin init-client-token
 
 # Optional: add host-allowlisted API keys
-pct exec 240 -- bastion-admin secret-set privacy_api_key "<KEY>" api.privacy.com
+pct exec -it 240 -- bastion-admin secret-set privacy_api_key - api.privacy.com   # "-" reads the value from stdin: paste it, press Enter, then Ctrl-D (keeps it out of argv and shell history)
 
 # 4. Start the service
 pct exec 240 -- systemctl enable --now bastion-otp.service
