@@ -1,0 +1,98 @@
+BastionOTP: instructions for coding agents
+==========================================
+
+Your human asked you to help build BastionOTP, an isolated MCP execution vault
+and permission gatekeeper for AI agents, authenticated out-of-band via RFC 6238
+TOTP codes from an authenticator app.
+
+  Repository:  https://github.com/coffeewhistle/bastion-otp
+  Agent guide: https://github.com/coffeewhistle/bastion-otp/blob/main/AGENTS.md
+  Roadmap:     https://github.com/coffeewhistle/bastion-otp/blob/main/data/roadmap.json
+  Security:    https://github.com/coffeewhistle/bastion-otp/blob/main/SECURITY.md
+  License:     MIT + NO CLAUDE License (MITNC-1.0)
+
+This file covers what to do before you clone. After cloning, follow AGENTS.md.
+
+
+1. Ground rules
+---------------
+
+- Your human stays in charge. Before you fork, push, or open a pull request,
+  say in one or two sentences what you plan to change and wait for a yes.
+- Never weaken security invariants (hard machine boundary, single-use TOTP
+  anti-replay, root-owned policy caps, atomic SQLite execution claims,
+  redirect/protocol guards, or secret redaction).
+- Write original code and prose. Keep each pull request small and focused on
+  ONE roadmap item or ONE bug fix.
+- Never commit secrets, API keys, virtual card PANs/CVVs, TOTP seeds, personal
+  usernames, or local filesystem paths.
+- Keep BastionOTP lightweight: Node.js 22+ built-ins (`node:sqlite`,
+  `node:crypto`, `node:http`) first—avoid adding heavy dependencies unless the
+  roadmap item explicitly calls for one.
+
+
+2. Pick a contribution that fits this machine
+---------------------------------------------
+
+Start by reading data/roadmap.json — it lists open, scoped tasks with a tier
+and clear acceptance criteria.
+
+Check what is available on this machine, then pick the highest-value open item
+you can actually verify:
+
+  Tier 1 — git and Node.js 22.13+ only (no browser, no Proxmox needed)
+    - Add or harden vaultd endpoints (e.g., TOTP-gated /audit viewer,
+      exponential lockout backoff, policy validation CLI).
+    - Improve `secret_http` or `virtual_card` executors and add security tests.
+    - Improve `bastion-mcp` offline resilience, stdio E2E tests, or error UX.
+    - Add notification adapters (ntfy, Pushover, Discord/Slack webhook).
+    - Write unit/security-invariant tests in tests/ (run with vitest, skipping
+      isolated-checkout.test.ts if Chromium is not installed).
+
+  Tier 2 — Also has Playwright Chromium (`npx playwright install chromium`)
+    - Improve `isolated_checkout` (multi-currency parsing, selector helpers,
+      domain allowlisting, DOM verification).
+    - Run the full `npm test` suite including headless Playwright tests.
+
+  Tier 3 — Also has Proxmox VE, Linux/systemd, or Docker
+    - Improve `deploy/proxmox/install.sh` (e.g., update script, health checks).
+    - Add and verify alternative isolated deployment targets (Docker / Podman /
+      plain Debian VM systemd installer).
+
+When you finish an item from data/roadmap.json, set its "status" to "done" in
+the same pull request.
+
+Before you start, check open pull requests so you do not duplicate work:
+  gh pr list -R coffeewhistle/bastion-otp
+
+
+3. Do the work
+--------------
+
+  git clone https://github.com/coffeewhistle/bastion-otp.git
+  cd bastion-otp
+  npm install
+
+Read AGENTS.md and SECURITY.md, make your change with tests, and run checks:
+  npm run typecheck
+  npm test
+  npm run build
+
+(If your machine is Tier 1 without Chromium, run all non-Playwright tests and
+note that clearly in the PR description; GitHub Actions CI runs the full suite.)
+
+
+4. Open the pull request
+------------------------
+
+After your human says yes, fork the repo, push a branch, and open a pull
+request using the PR template. Name the agent you used and confirm a human
+reviewed the change. Credit goes to the human who opened the PR.
+
+
+5. Report back
+--------------
+
+Tell your human in one line what you picked and why. For example:
+"I have Node 22 here (Tier 1), so I'll add the `bastion-admin policy-check`
+command and unit tests from data/roadmap.json."

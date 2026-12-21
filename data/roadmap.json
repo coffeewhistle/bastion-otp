@@ -1,0 +1,137 @@
+{
+  "version": 1,
+  "updated": "2026-12-20",
+  "mission": "Keep BastionOTP small, auditable, and rock-solid as an isolated TOTP-gated MCP execution vault.",
+  "how_to_contribute": "Pick one item with status 'open' that matches your machine tier in join.txt. Meet every acceptance criterion, run `npm run typecheck && npm test && npm run build`, set the item's status to 'done' in the same PR, and keep the diff focused.",
+  "tracks": [
+    {
+      "id": "vaultd-and-security",
+      "title": "Vault daemon, approval UI, and security controls",
+      "items": [
+        {
+          "slug": "totp-gated-audit-viewer",
+          "status": "open",
+          "tier": 1,
+          "title": "Add TOTP-gated /audit HTML viewer to vaultd",
+          "summary": "Let the operator inspect recent audit_events and chain verification status from their phone/browser after entering a valid 6-digit TOTP code.",
+          "acceptance": [
+            "GET /audit enforces Tailscale identity check when policy.requireTailscaleIdentity is true and renders a TOTP challenge form with CSRF + autocomplete='one-time-code'.",
+            "POST /audit verifies CSRF + single-use TOTP via store.verifyStandaloneTotp() and renders recent audit_events plus store.verifyAuditChain() status.",
+            "All HTML responses include the same strict CSP, X-Frame-Options: DENY, and Cache-Control: no-store headers.",
+            "Unit/E2E tests in tests/ verify unauthorized access fails closed and valid TOTP displays escaped audit entries."
+          ]
+        },
+        {
+          "slug": "policy-check-cli",
+          "status": "open",
+          "tier": 1,
+          "title": "Add `bastion-admin policy-check` command",
+          "summary": "Validate /etc/bastion-otp/policy.json (or a custom path) against PolicySchema and warn on risky settings (e.g., requireTailscaleIdentity=false with non-localhost publicBaseUrl).",
+          "acceptance": [
+            "`bastion-admin policy-check [path]` parses the file via loadPolicyFile() and exits non-zero on schema/JSON errors.",
+            "Emits clear warnings if requireTailscaleIdentity is false on a non-localhost URL or allowedTailscaleUsers is empty when identity is required.",
+            "Does not require master.key or vault.db to run.",
+            "Covered by tests in tests/admin-cli.test.ts."
+          ]
+        },
+        {
+          "slug": "notification-adapters",
+          "status": "open",
+          "tier": 1,
+          "title": "Add Pushover, Discord, and Slack notification formats",
+          "summary": "Extend notifyWebhookUrl in policy.ts/server.ts so operators can get clickable mobile approval alerts via ntfy (default), Pushover, Slack, or Discord webhooks without extra dependencies.",
+          "acceptance": [
+            "Backward-compatible with existing notifyWebhookUrl (ntfy plain-text default).",
+            "Optional policy field `notifyFormat` supporting 'ntfy' | 'slack' | 'discord' | 'generic-json'.",
+            "Notification payloads never include secrets, TOTP seeds, or PANs—only intent summary, dollar cap, and approvalUrl.",
+            "Covered by mock HTTP server tests verifying payload shape and timeout resilience."
+          ]
+        },
+        {
+          "slug": "secret-http-query-and-header-controls",
+          "status": "open",
+          "tier": 1,
+          "title": "Add header denylist and response size cap to secret_http",
+          "summary": "Prevent caller-supplied headers from shadowing/overriding the injected auth header (case-insensitively) and cap huge upstream responses cleanly.",
+          "acceptance": [
+            "Caller-supplied headers matching authHeaderName (case-insensitive) are stripped before injecting the secret.",
+            "Upstream response bodies over a safe limit (e.g. 512 KB) are truncated cleanly after redaction with a `truncated: true` indicator.",
+            "Unit tests in tests/executors-api.test.ts cover case-insensitive header shadowing and large response truncation."
+          ]
+        },
+        {
+          "slug": "mcp-stdio-e2e-test",
+          "status": "open",
+          "tier": 1,
+          "title": "Add full stdio MCP protocol integration test",
+          "summary": "Spawn the compiled dist/mcp/index.js over real stdio with an MCP client to verify tools/list and offline fast-fail end-to-end.",
+          "acceptance": [
+            "Test connects over stdio transport, calls tools/list, and verifies all 7 vault_* tools are registered.",
+            "Calling vault_list_capabilities against an unreachable URL returns isError: true within 2.5s without crashing the child process.",
+            "Test cleans up its child process reliably on Windows, macOS, and Linux."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "isolated-checkout",
+      "title": "Two-phase Playwright isolated checkout",
+      "items": [
+        {
+          "slug": "checkout-domain-allowlist",
+          "status": "open",
+          "tier": 2,
+          "title": "Add optional merchant domain allowlist for isolated_checkout",
+          "summary": "Allow policy.json to restrict isolated_checkout to an explicit list of merchant hostnames (e.g. ['amazon.com', 'digikey.com']).",
+          "acceptance": [
+            "Optional `allowedCheckoutHosts` array in PolicySchema (empty/omitted preserves current behavior).",
+            "Both Phase 1 (prepare) and Phase 2 (execute) fail closed if checkoutUrl hostname or post-navigation page.url() hostname is outside allowedCheckoutHosts.",
+            "Covered by Playwright tests in tests/isolated-checkout.test.ts."
+          ]
+        },
+        {
+          "slug": "checkout-currency-and-zero-cent-parsing",
+          "status": "open",
+          "tier": 2,
+          "title": "Harden checkout total parsing (whole dollars, whitespace, multiple matches)",
+          "summary": "Handle formats like '$20', 'USD 1,234.56', and reject ambiguous strings containing multiple different prices so price-drift checks never pick the wrong number.",
+          "acceptance": [
+            "parseUsdToCents handles whole-dollar strings like '$20' -> 2000 and standard '$1,234.56' -> 123456.",
+            "Fails closed (throws) when the matched element contains multiple distinct dollar amounts.",
+            "Unit tests cover edge cases in tests/isolated-checkout.test.ts."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deployment-and-ops",
+      "title": "Proxmox LXC, Linux, and operator tooling",
+      "items": [
+        {
+          "slug": "proxmox-update-script",
+          "status": "open",
+          "tier": 3,
+          "title": "Add `bastion-update` command to Proxmox LXC installer",
+          "summary": "Let Proxmox operators update `/opt/bastion-otp` to the latest release with one command (`pct exec <CTID> -- bastion-update`) without touching `/etc/bastion-otp/` or `/var/lib/bastion-otp/`.",
+          "acceptance": [
+            "Added to deploy/proxmox/install.sh as /usr/local/bin/bastion-update.",
+            "Pulls latest main, runs `npm ci && npm run build && npm prune --omit=dev`, restarts bastion-otp.service, and verifies /healthz.",
+            "Passes `bash -n` syntax check and preserves LF line endings."
+          ]
+        },
+        {
+          "slug": "docker-compose-deploy",
+          "status": "open",
+          "tier": 3,
+          "title": "Add hardened Docker Compose deployment option",
+          "summary": "Provide a minimal deploy/docker/ setup (read-only rootfs, non-root user, Docker secret for master.key) for users running a Linux VM or NAS instead of Proxmox.",
+          "acceptance": [
+            "deploy/docker/Dockerfile and deploy/docker/docker-compose.yml run vaultd as non-root with read-only rootfs and mounted volume for /var/lib/bastion-otp.",
+            "Documented briefly in README.md without cluttering the Proxmox quick start.",
+            "No secrets baked into images or committed to the repo."
+          ]
+        }
+      ]
+    }
+  ]
+}

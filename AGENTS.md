@@ -1,25 +1,46 @@
-# BastionOTP (`bastion-otp`)
+# AGENTS.md
 
-Disposable, airgapped Proxmox LXC permission gatekeeper and execution vault for AI agents (OpenCode, Claude Code), authenticated out-of-band via native RFC 6238 TOTP in Apple Passwords over Tailscale HTTPS.
+Instructions for coding agents working inside the `bastion-otp` repository.
+If you arrived from [`join.txt`](./join.txt), you already have the pre-clone ground rules; this file covers the codebase, invariants, and checks.
 
-## Purpose & Core Invariants
-- **Disposable Convenience Sidecar (Safe to Nuke):** BastionOTP is strictly additive. Stopping or destroying the Proxmox LXC (`pct stop` / `pct destroy`) or toggling it off in Tailscale must NEVER stall or break normal OpenCode / Claude Code sessions on Windows, and never holds primary/irreplaceable credentials.
-- **Hard Machine Boundary:** `vaultd` runs inside an unprivileged Debian 12 LXC on Proxmox with `sshd` disabled and Tailscale restricted to HTTPS (`443`). Agents on Windows only reach `/api/mcp` via a zero-secret stdio bridge (`bastion-mcp`).
-- **Native Apple Passwords TOTP:** Standard RFC 6238 (`SHA1`, 6 digits, 30s) with strict single-use time-step anti-replay, 5-strike lockout, and `autocomplete="one-time-code"` over `https://vault.<tailnet>.ts.net` for one-tap Face ID / iCloud Passwords autofill.
-- **Immutable Intent Execution:** Approvals bind to exact canonical parameters + SHA-256 hash stored in SQLite; the LLM never sees the TOTP seed, TOTP code, Privacy.com master key, or vaulted API tokens.
+## Architecture
 
-## Stack
-- Node.js 22+ LTS (`node:sqlite`, `node:crypto`), TypeScript strict, Zod
-- Playwright (headless Chromium inside Proxmox LXC for 2-phase isolated checkouts)
-- `@modelcontextprotocol/server` for the zero-secret Windows stdio MCP shim (`bastion-mcp`)
-- Vitest for unit, security-invariant, and end-to-end integration tests
+- `src/shared/` — Canonical JSON hashing (`canonical.ts`), secret redaction (`redact.ts`), and shared intent/secret types (`types.ts`).
+- `src/vaultd/crypto/` — AES-256-GCM envelope encryption with AAD binding (`envelope.ts`) and RFC 6238 SHA-1 6-digit TOTP with strict step anti-replay (`totp.ts`).
+- `src/vaultd/db/store.ts` — `node:sqlite` WAL store (`secrets`, `totp_config`, `totp_failures`, `intents`, SHA-256 hash-chained `audit_events`) with atomic `BEGIN IMMEDIATE` intent claims.
+- `src/vaultd/policy/policy.ts` — Zod-validated root-owned `policy.json` loader and spend-cap / rolling-24h / Tailscale identity checks.
+- `src/vaultd/executors/` —
+  - `virtual-card.ts`: Privacy.com `SINGLE_USE` card minter (audit metadata never includes PAN/CVV).
+  - `secret-http.ts`: Host-allowlisted HTTP proxy with `redirect: "manual"`, `http:`/`https:` guard, and response secret scrubbing.
+  - `isolated-checkout.ts`: Two-phase Playwright checkout (Phase 1 screenshot + total, Phase 2 `$0.01` price-drift abort).
+- `src/vaultd/web/templates.ts` & `src/vaultd/server.ts` — Localhost HTTP API + mobile-first HTML approval UI (`autocomplete="one-time-code"`, timing-safe CSRF, strict CSP, `X-Frame-Options: DENY`).
+- `src/vaultd/main.ts` — Production daemon entrypoint (reads master key from systemd `CREDENTIALS_DIRECTORY/master_key` or `BASTION_MASTER_KEY_FILE`).
+- `src/admin/cli.ts` — `bastion-admin` CLI (`init-client-token`, `enroll`, `secret-set/list/delete`, `emergency-lock`, `audit-verify`).
+- `src/mcp/` — Zero-secret stdio MCP bridge (`client.ts`, `server.ts`, `index.ts`). Must boot offline in `<50ms` and fast-fail cleanly in `<=2s` if `vaultd` is offline.
+- `deploy/proxmox/` — Proxmox VE unprivileged Debian 12 LXC scripts (`install.sh`, `create-lxc.sh`, `push-release.sh`), hardened systemd unit (`bastion-otp.service`), and `policy.example.json`.
+- `data/roadmap.json` — Open, scoped contribution tasks with tiers and acceptance criteria.
 
-## Commands
-- `npm test` — run unit + security invariant + integration tests
-- `npm run typecheck` — `tsc --noEmit`
-- `npm run build` — compile `vaultd`, `bastion-admin`, and `bastion-mcp`
+## Non-negotiable security invariants
 
-## Rules
-- Never log full virtual card PANs/CVVs, raw TOTP seeds, master keys, or secret header values.
-- `bastion-mcp` must boot with zero network calls (`<50ms`) and fast-fail (`<=2s`) cleanly if the vault LXC is offline or nuked.
-- All executors must fail closed on missing policy, expired intent, price drift, or duplicate execution attempts.
+1. **Zero secrets on the agent host:** `bastion-mcp` never stores API keys, TOTP seeds, or payment credentials.
+2. **Never log sensitive values:** Never log full card PANs/CVVs, raw TOTP seeds, master keys, or secret header values.
+3. **Fail closed:** Missing policy, expired intent, locked intent, unknown host, non-HTTP(S) URL, redirect on secret HTTP, price drift `>= $0.01`, or duplicate execution attempts must all fail closed.
+4. **Offline-safe MCP bridge:** `bastion-mcp` must initialize with zero network calls (`<50ms`) and never crash the MCP host if `vaultd` is stopped or destroyed.
+5. **Cross-platform CLI & shell hygiene:** Keep `src/admin/cli.ts` and `src/mcp/client.ts` working on Windows, macOS, and Linux (never pass URLs through `cmd.exe`). Keep `deploy/proxmox/*.sh` LF-only and valid under `bash -n`.
+
+## Required checks before opening a PR
+
+```bash
+npm run typecheck
+npm test
+npm run build
+```
+
+All three commands must exit with code 0. If you edited any shell script under `deploy/proxmox/`, also verify `bash -n`.
+
+## Roadmap hygiene
+
+- Pick **one** open item from `data/roadmap.json` per PR.
+- Meet every bullet in its `acceptance` list.
+- Set its `"status"` to `"done"` in the same PR.
+- Disclose which agent drafted the PR and confirm a human reviewed the diff.

@@ -155,6 +155,14 @@ Stopping or deleting the vault container never breaks your MCP host:
 - **Verify audit log:** `pct exec 240 -- node /opt/bastion-otp/dist/admin/cli.js audit-verify`
 - **Stop / wipe:** `pct stop 240` or `pct destroy 240 --purge` (and revoke any scoped API keys you put inside).
 
+## Contributing
+
+Contributions are welcome, by hand or with a coding agent. See [CONTRIBUTING.md](./CONTRIBUTING.md) and [data/roadmap.json](./data/roadmap.json), or point your coding agent at [`join.txt`](./join.txt):
+
+```text
+Help build BastionOTP: read https://raw.githubusercontent.com/coffeewhistle/bastion-otp/main/join.txt and pick a contribution that fits this machine.
+```
+
 ## License
 
 [MIT + NO CLAUDE License (MITNC-1.0)](./LICENSE) (`SPDX-License-Identifier: LicenseRef-MITNC-1.0`)
