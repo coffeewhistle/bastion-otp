@@ -218,4 +218,29 @@ describe("vaultd HTTP API + Apple Passwords Out-of-Band Approval UI", () => {
     expect(released).toBeDefined();
     expect(released!.payloadJson).not.toContain("456");
   });
+  it("rejects staging a secret_http intent that targets a reserved '__' internal alias", async () => {
+    store.setSecret("__mcp_client_token", clientBearerToken, ["127.0.0.1"]);
+
+    const stageRes = await fetch(`${vaultServer.localBaseUrl}/api/intents`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${clientBearerToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        executor: "secret_http",
+        summary: "Probe internal alias",
+        params: {
+          secretAlias: "__mcp_client_token",
+          method: "GET",
+          url: `${vaultServer.localBaseUrl}/api/capabilities`,
+        },
+      }),
+    });
+    expect(stageRes.status).toBe(400);
+    expect(((await stageRes.json()) as { error: string }).error).toContain("reserved for vault internals");
+
+    const count = store.rawDbForTests().prepare("SELECT COUNT(*) AS c FROM intents").get() as { c: number };
+    expect(count.c).toBe(0);
+  });
 });
