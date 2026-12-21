@@ -11,7 +11,7 @@ If you arrived from [`join.txt`](./join.txt), you already have the pre-clone gro
 - `src/vaultd/policy/policy.ts` — Zod-validated root-owned `policy.json` loader and spend-cap / rolling-24h / Tailscale identity checks.
 - `src/vaultd/executors/` —
   - `virtual-card.ts`: Privacy.com `SINGLE_USE` card minter (audit metadata never includes PAN/CVV).
-  - `secret-http.ts`: Host-allowlisted HTTP proxy with `redirect: "manual"`, `http:`/`https:` guard, and response secret scrubbing.
+  - `secret-http.ts`: Host-allowlisted HTTP proxy with `redirect: "manual"`, https-only (plain `http:` to loopback only) with exact host:port allowlisting, and response secret scrubbing.
   - `isolated-checkout.ts`: Two-phase Playwright checkout (Phase 1 screenshot + total, Phase 2 `$0.01` price-drift abort).
 - `src/vaultd/web/templates.ts` & `src/vaultd/server.ts` — Localhost HTTP API + mobile-first HTML approval UI (`autocomplete="one-time-code"`, timing-safe CSRF, strict CSP, `X-Frame-Options: DENY`).
 - `src/vaultd/main.ts` — Production daemon entrypoint (reads master key from systemd `CREDENTIALS_DIRECTORY/master_key` or `BASTION_MASTER_KEY_FILE`).

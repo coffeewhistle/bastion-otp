@@ -8,7 +8,10 @@ export const SecretHttpInputSchema = z.object({
     .max(64)
     // "__"-prefixed aliases hold vault internals (MCP client token, vaulted card). They are hidden
     // from capabilities, but an agent can guess them, so they must never be usable as API secrets.
-    .refine((alias) => !alias.startsWith("__"), "Secret aliases starting with '__' are reserved for vault internals"),
+    .refine((alias) => !alias.startsWith("__"), "Secret aliases starting with '__' are reserved for vault internals")
+    // The Privacy.com key is for the virtual_card executor only, whose spend limit is policy-capped.
+    // Through secret_http it could mint cards of any size and read their PANs back.
+    .refine((alias) => alias !== "privacy_api_key", "'privacy_api_key' is reserved for the virtual_card executor"),
   method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
   url: z.string().url(),
   authHeaderName: z.string().default("Authorization"),
@@ -120,14 +123,19 @@ export async function executeSecretHttp(params: {
 }): Promise<SecretHttpResult> {
   const valid = SecretHttpInputSchema.parse(params.input);
   const parsedUrl = new URL(valid.url);
-  if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
-    throw new Error(`Unsupported URL protocol '${parsedUrl.protocol}'`);
-  }
-  const targetHost = parsedUrl.host.toLowerCase();
+  const targetHost = parsedUrl.host.toLowerCase(); // includes the port when it is not the scheme default
   const targetHostname = parsedUrl.hostname.toLowerCase();
+  const loopback = targetHostname === "localhost" || targetHostname === "127.0.0.1" || targetHostname === "[::1]";
+  if (parsedUrl.protocol !== "https:" && !(parsedUrl.protocol === "http:" && loopback)) {
+    throw new Error(
+      `Unsupported URL protocol '${parsedUrl.protocol}': secrets are only sent over https (plain http only to loopback)`,
+    );
+  }
 
+  // An allowlist entry without a port matches only the scheme-default port, so 'api.example.com'
+  // does not also authorize 'api.example.com:8443'. Entries may include an explicit ':port'.
   const normalizedAllowed = params.allowedHosts.map((h) => h.toLowerCase());
-  if (!normalizedAllowed.includes(targetHost) && !normalizedAllowed.includes(targetHostname)) {
+  if (!normalizedAllowed.includes(targetHost)) {
     throw new Error(`Target host '${targetHost}' is not in allowedHosts for secret '${valid.secretAlias}'`);
   }
 
