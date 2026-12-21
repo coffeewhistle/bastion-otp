@@ -304,7 +304,7 @@ export async function createVaultHttpServer(opts: {
           maxPerTransactionCents: policy.maxPerTransactionCents,
           maxRolling24hCents: policy.maxRolling24hCents,
           currentRolling24hCents: store.sumRolling24hSpendCents(),
-          secretAliases: store.listSecretAliases(),
+          secretAliases: store.listSecretAliases().filter((s) => !s.alias.startsWith("__")),
         });
         return;
       }
