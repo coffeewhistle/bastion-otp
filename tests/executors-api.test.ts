@@ -295,4 +295,16 @@ describe("virtual_card & secret_http executors", () => {
       expect(res.bodyText).not.toContain(secret.slice(0, len));
     }
   });
+
+  it("refuses reserved '__' aliases so internal secrets can never be used by secret_http", async () => {
+    for (const alias of ["__mcp_client_token", "__static_capped_card"]) {
+      await expect(
+        executeSecretHttp({
+          secretValue: "internal-secret-value",
+          allowedHosts: [new URL(baseUrl).host],
+          input: { secretAlias: alias, method: "GET", url: `${baseUrl}/echo-secret` },
+        }),
+      ).rejects.toThrow(/reserved for vault internals/);
+    }
+  });
 });

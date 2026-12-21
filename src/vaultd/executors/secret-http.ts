@@ -2,7 +2,13 @@ import * as z from "zod";
 import { redactSecrets } from "../../shared/redact.js";
 
 export const SecretHttpInputSchema = z.object({
-  secretAlias: z.string().min(1).max(64),
+  secretAlias: z
+    .string()
+    .min(1)
+    .max(64)
+    // "__"-prefixed aliases hold vault internals (MCP client token, vaulted card). They are hidden
+    // from capabilities, but an agent can guess them, so they must never be usable as API secrets.
+    .refine((alias) => !alias.startsWith("__"), "Secret aliases starting with '__' are reserved for vault internals"),
   method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
   url: z.string().url(),
   authHeaderName: z.string().default("Authorization"),
