@@ -7,7 +7,7 @@ Contributions are welcome—by hand or with a coding agent.
 Paste this into OpenCode, Codex, Cursor, Gemini CLI, or any coding agent that can run a shell:
 
 ```text
-Help build BastionOTP: read https://raw.githubusercontent.com/coffeewhistle/bastion-otp/main/join.txt and pick a contribution that fits this machine.
+Help build BastionOTP: read https://github.com/coffeewhistle/bastion-otp/blob/main/join.txt and pick a contribution that fits this machine.
 ```
 
 The agent reads [`join.txt`](./join.txt), checks what tools are installed on your machine, picks an open task from [`data/roadmap.json`](./data/roadmap.json), and asks for your approval before forking, pushing, or opening a pull request. You review the diff, and credit goes to your GitHub account.

@@ -160,7 +160,7 @@ Stopping or deleting the vault container never breaks your MCP host:
 Contributions are welcome, by hand or with a coding agent. See [CONTRIBUTING.md](./CONTRIBUTING.md) and [data/roadmap.json](./data/roadmap.json), or point your coding agent at [`join.txt`](./join.txt):
 
 ```text
-Help build BastionOTP: read https://raw.githubusercontent.com/coffeewhistle/bastion-otp/main/join.txt and pick a contribution that fits this machine.
+Help build BastionOTP: read https://github.com/coffeewhistle/bastion-otp/blob/main/join.txt and pick a contribution that fits this machine.
 ```
 
 ## License
