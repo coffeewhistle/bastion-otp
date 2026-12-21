@@ -13,9 +13,15 @@ import {
 import { VaultStore } from "../vaultd/db/store.js";
 import { checkPolicyFile } from "../vaultd/policy/policy.js";
 
+async function defaultReadStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 export async function runAdminCommand(
   args: string[],
-  envOpts?: { dataDir?: string; keyFile?: string },
+  envOpts?: { dataDir?: string; keyFile?: string; readStdin?: () => Promise<string> },
 ): Promise<string> {
   const [cmd, ...rest] = args;
   if (!cmd || cmd === "--help" || cmd === "-h" || cmd === "help") {
@@ -86,10 +92,16 @@ export async function runAdminCommand(
     }
 
     if (cmd === "card-set") {
-      const [rawPan, expMonth, expYear, cvv, ...labelParts] = rest;
+      // Pass '-' as the only argument to read "<pan> <MM> <YYYY> <cvv> [label]" from stdin, keeping the
+      // card out of argv (ps output, shell history, `pct exec` logs).
+      const cardArgs =
+        rest.length === 1 && rest[0] === "-"
+          ? ((await (envOpts?.readStdin ?? defaultReadStdin)()).trim().split(/\s+/).filter(Boolean))
+          : rest;
+      const [rawPan, expMonth, expYear, cvv, ...labelParts] = cardArgs;
       const pan = (rawPan ?? "").replace(/[\s-]/g, "");
       if (!/^\d{13,19}$/.test(pan) || !/^\d{2}$/.test(expMonth ?? "") || !/^\d{2,4}$/.test(expYear ?? "") || !/^\d{3,4}$/.test(cvv ?? "")) {
-        throw new Error("Usage: bastion-admin card-set <pan> <MM> <YYYY> <cvv> [label]");
+        throw new Error("Usage: bastion-admin card-set <pan> <MM> <YYYY> <cvv> [label]   (or: card-set -  to read the same fields from stdin)");
       }
       const normalizedYear = expYear!.length === 2 ? `20${expYear}` : expYear!;
       const label = labelParts.join(" ").trim() || "Vaulted Capped Card";
@@ -109,9 +121,14 @@ export async function runAdminCommand(
     }
 
     if (cmd === "secret-set") {
-      const [alias, value, hostsCsv] = rest;
+      const [alias, rawValue, hostsCsv] = rest;
+      // Value '-' reads the secret from stdin (one trailing newline stripped) so it stays out of argv.
+      const value =
+        rawValue === "-" ? (await (envOpts?.readStdin ?? defaultReadStdin)()).replace(/\r?\n$/, "") : rawValue;
       if (!alias || !value) {
-        throw new Error("Usage: bastion-admin secret-set <alias> <value> [comma-separated-allowed-hosts]");
+        throw new Error(
+          "Usage: bastion-admin secret-set <alias> <value|-> [comma-separated-allowed-hosts]   ('-' reads the value from stdin)",
+        );
       }
       const hosts = (hostsCsv ?? "").split(",").map((s) => s.trim()).filter(Boolean);
       store.setSecret(alias, value, hosts);
