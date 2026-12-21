@@ -37,7 +37,7 @@ export async function mintSingleUseVirtualCard(params: {
   const baseUrl = (params.apiBaseUrl ?? "https://api.privacy.com").replace(/\/+$/, "");
   const memo = `${valid.merchantLabel} (${valid.expectedDomain})${valid.memo ? ` - ${valid.memo}` : ""}`.slice(0, 120);
 
-  const response = await fetch(`${baseUrl}/v1/card`, {
+  const response = await fetch(`${baseUrl}/v1/cards`, {
     method: "POST",
     headers: {
       Authorization: `api-key ${params.privacyApiKey}`,

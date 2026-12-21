@@ -15,7 +15,7 @@ describe("virtual_card & secret_http executors", () => {
       for await (const c of req) chunks.push(c as Buffer);
       const rawBody = Buffer.concat(chunks).toString("utf8");
 
-      if (req.url === "/v1/card" && req.method === "POST") {
+      if (req.url === "/v1/cards" && req.method === "POST") {
         lastPrivacyAuth = req.headers.authorization;
         lastPrivacyBody = JSON.parse(rawBody) as Record<string, unknown>;
         res.writeHead(200, { "content-type": "application/json" });
