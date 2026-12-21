@@ -49,7 +49,7 @@
         },
         {
           "slug": "secret-http-query-and-header-controls",
-          "status": "open",
+          "status": "done",
           "tier": 1,
           "title": "Add header denylist and response size cap to secret_http",
           "summary": "Prevent caller-supplied headers from shadowing/overriding the injected auth header (case-insensitively) and cap huge upstream responses cleanly.",
