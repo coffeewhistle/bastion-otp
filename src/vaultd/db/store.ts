@@ -75,6 +75,15 @@ export class VaultStore {
         entry_hash TEXT NOT NULL
       );
     `);
+    this.migrateColumns();
+  }
+
+  /** Adds columns introduced after the first release; idempotent. */
+  private migrateColumns(): void {
+    const cols = this.db.prepare("PRAGMA table_info(intents)").all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === "approved_at_ms")) {
+      this.db.exec("ALTER TABLE intents ADD COLUMN approved_at_ms INTEGER");
+    }
   }
 
   close(): void {
@@ -342,6 +351,13 @@ export class VaultStore {
   promotePreparedIntentToPending(intentId: string, ttlSeconds: number, nowMs = Date.now()): StoredIntent | null {
     const intent = this.getIntentById(intentId);
     if (!intent || intent.status !== "prepared") return null;
+    if (nowMs > intent.expiresAtMs) {
+      this.db
+        .prepare("UPDATE intents SET status = 'expired', resolved_at_ms = ? WHERE id = ? AND status = 'prepared'")
+        .run(nowMs, intentId);
+      this.appendAudit("intent_expired", { id: intentId }, nowMs);
+      return null;
+    }
     const expiresAtMs = nowMs + ttlSeconds * 1000;
     this.db
       .prepare("UPDATE intents SET status = 'pending', expires_at_ms = ? WHERE id = ? AND status = 'prepared'")
@@ -417,8 +433,8 @@ export class VaultStore {
       }
 
       const updated = this.db
-        .prepare("UPDATE intents SET status = 'executing' WHERE id = ? AND status = 'pending'")
-        .run(intent.id);
+        .prepare("UPDATE intents SET status = 'executing', approved_at_ms = ? WHERE id = ? AND status = 'pending'")
+        .run(nowMs, intent.id);
       if (updated.changes !== 1) {
         this.db.exec("ROLLBACK");
         return { ok: false, reason: "not_pending" };
@@ -458,16 +474,28 @@ export class VaultStore {
     return this.getIntentById(intentId);
   }
 
-  sumRolling24hSpendCents(nowMs = Date.now()): number {
+  /**
+   * Budget reserved or spent in the last 24h. Conservative by design:
+   * - live (unexpired) pending and prepared intents reserve budget, expired ones do not;
+   * - executing and completed intents count;
+   * - failed intents count only if they were approved (money may have moved before the failure).
+   * `excludeIntentId` lets a caller re-check one intent against everything else.
+   */
+  sumRolling24hSpendCents(nowMs = Date.now(), excludeIntentId?: string): number {
     const sinceMs = nowMs - 24 * 60 * 60 * 1000;
     const row = this.db
       .prepare(
         `SELECT COALESCE(SUM(max_amount_cents), 0) AS total
          FROM intents
          WHERE created_at_ms >= ?
-           AND status IN ('pending', 'executing', 'completed')`,
+           AND id != ?
+           AND (
+             status IN ('executing', 'completed')
+             OR (status IN ('pending', 'prepared') AND expires_at_ms >= ?)
+             OR (status = 'failed' AND approved_at_ms IS NOT NULL)
+           )`,
       )
-      .get(sinceMs) as { total: number };
+      .get(sinceMs, excludeIntentId ?? "", nowMs) as { total: number };
     return Number(row.total ?? 0);
   }
 

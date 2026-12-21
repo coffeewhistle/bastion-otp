@@ -64,6 +64,61 @@ describe("Two-Phase Playwright Isolated Checkout", () => {
     expect(parseUsdToCents("$19.99")).toBe(1999);
   });
 
+  describe("parseUsdToCents hardening", () => {
+    const accepted: Array<[string, number]> = [
+      ["$20", 2000],
+      ["$ 20", 2000],
+      ["USD 1,234.56", 123_456],
+      ["US$5.00", 500],
+      ["20 USD", 2000],
+      ["$0.00", 0],
+      ["  Order total:\n  $19.99  ", 1999],
+      ["$19.99 ($19.99)", 1999],
+      ["$1,000", 100_000],
+    ];
+    for (const [raw, cents] of accepted) {
+      it(`parses ${JSON.stringify(raw)} as ${cents} cents`, () => {
+        expect(parseUsdToCents(raw)).toBe(cents);
+      });
+    }
+
+    const rejected = [
+      "Subtotal $10.00 Total $25.00",
+      "$20.00 $15.00",
+      "Was $50 now $20",
+      "€20.00",
+      "£20.00",
+      "CA$20.00",
+      "20.00 EUR",
+      "$20.5",
+      "$20.999",
+      "$12,50",
+      "$1 234.00",
+      "$1'234.00",
+      "$1.234,56",
+      "$19 99",
+      "1 234.00 USD",
+      "$25.00 SGD",
+      "Order 12345",
+      "20.00",
+      "",
+    ];
+    for (const raw of rejected) {
+      it(`fails closed on ${JSON.stringify(raw)}`, () => {
+        expect(() => parseUsdToCents(raw)).toThrow();
+      });
+    }
+
+    it("does not echo page text in the error message", () => {
+      expect(() => parseUsdToCents("SECRET-ACCOUNT-TEXT")).toThrow(/Unable to parse a USD amount/);
+      try {
+        parseUsdToCents("SECRET-ACCOUNT-TEXT");
+      } catch (err) {
+        expect((err as Error).message).not.toContain("SECRET-ACCOUNT-TEXT");
+      }
+    });
+  });
+
   it("captures Phase 1 quote + screenshot without placing order, then completes Phase 2", async () => {
     const quote = await prepareIsolatedCheckout({
       userDataDir: profileDir,
