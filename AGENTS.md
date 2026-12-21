@@ -15,7 +15,7 @@ If you arrived from [`join.txt`](./join.txt), you already have the pre-clone gro
   - `isolated-checkout.ts`: Two-phase Playwright checkout (Phase 1 screenshot + total, Phase 2 `$0.01` price-drift abort).
 - `src/vaultd/web/templates.ts` & `src/vaultd/server.ts` — Localhost HTTP API + mobile-first HTML approval UI (`autocomplete="one-time-code"`, timing-safe CSRF, strict CSP, `X-Frame-Options: DENY`).
 - `src/vaultd/main.ts` — Production daemon entrypoint (reads master key from systemd `CREDENTIALS_DIRECTORY/master_key` or `BASTION_MASTER_KEY_FILE`).
-- `src/admin/cli.ts` — `bastion-admin` CLI (`init-client-token`, `enroll`, `secret-set/list/delete`, `emergency-lock`, `audit-verify`).
+- `src/admin/cli.ts` — `bastion-admin` CLI (`init-client-token`, `enroll`, `secret-set/list/delete`, `emergency-lock`, `audit-verify`, `policy-check`).
 - `src/mcp/` — Zero-secret stdio MCP bridge (`client.ts`, `server.ts`, `index.ts`). Must boot offline in `<50ms` and fast-fail cleanly in `<=2s` if `vaultd` is offline.
 - `deploy/proxmox/` — Proxmox VE unprivileged Debian 12 LXC scripts (`install.sh`, `create-lxc.sh`, `push-release.sh`), hardened systemd unit (`bastion-otp.service`), and `policy.example.json`.
 - `data/roadmap.json` — Open, scoped contribution tasks with tiers and acceptance criteria.
