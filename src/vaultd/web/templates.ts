@@ -53,9 +53,10 @@ export function renderApprovalPage(params: {
     .amount span { font-size: 13px; font-weight: 500; color: #9ca3af; }
     .amount.neutral { font-size: 20px; color: #fbbf24; }
     .label { font-size: 12px; color: #9ca3af; margin-bottom: 6px; text-transform: uppercase; }
-    pre { background: #090d14; border: 1px solid #1f2937; border-radius: 10px; padding: 12px; overflow-x: auto; font-size: 12.5px; color: #d1d5db; }
+    pre { background: #090d14; border: 1px solid #1f2937; border-radius: 10px; padding: 12px; overflow-x: auto; white-space: pre-wrap; word-break: break-word; font-size: 12.5px; color: #d1d5db; }
     .preview img { width: 100%; border-radius: 10px; border: 1px solid #374151; margin-bottom: 14px; }
     .error { background: #451a1a; border: 1px solid #dc2626; color: #fecaca; padding: 10px 12px; border-radius: 10px; margin-bottom: 14px; font-size: 14px; }
+    .info { background: #064e3b; border: 1px solid #059669; color: #d1fae5; padding: 10px 12px; border-radius: 10px; margin-bottom: 14px; font-size: 14px; }
     .totp-input { width: 100%; box-sizing: border-box; font-size: 28px; letter-spacing: 0.3em; text-align: center; padding: 12px; border-radius: 12px; border: 1px solid #3b82f6; background: #090d14; color: #fff; margin-bottom: 14px; }
     .actions { display: flex; flex-direction: row-reverse; gap: 10px; }
     button { flex: 1; padding: 13px; border-radius: 12px; border: none; font-size: 15px; font-weight: 600; cursor: pointer; }
@@ -95,7 +96,9 @@ export function renderApprovalPage(params: {
                <button class="deny" type="submit" name="decision" value="deny" formnovalidate>Deny</button>
              </div>
            </form>`
-        : `<div class="error">Intent is <strong>${escapeHtml(intent.status)}</strong> and can no longer be approved.</div>`
+        : intent.status === "executing" || intent.status === "completed"
+          ? `<div class="info">This request has already been approved (<strong>${escapeHtml(intent.status)}</strong>). Duplicate submissions are blocked automatically.</div>`
+          : `<div class="error">Intent is <strong>${escapeHtml(intent.status)}</strong> and can no longer be approved.</div>`
     }
     <div class="meta">Intent: ${escapeHtml(intent.id)} • SHA256: ${escapeHtml(intent.paramsSha256.slice(0, 16))}…</div>
   </main>

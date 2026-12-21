@@ -23,6 +23,7 @@ const StageRequestSchema = z.discriminatedUnion("executor", [
   z.object({
     executor: z.literal("secret_http"),
     summary: z.string().min(1).max(160),
+    maxAmountCents: z.number().int().nonnegative().optional(),
     params: SecretHttpInputSchema,
   }),
   z.object({
@@ -292,6 +293,21 @@ export async function createVaultHttpServer(opts: {
           const claimed = store.verifyAndClaimIntent(token, code);
           if (!claimed.ok) {
             const refreshed = store.getIntentByToken(token)!;
+            if (
+              claimed.reason === "not_pending" &&
+              (refreshed.status === "executing" || refreshed.status === "completed")
+            ) {
+              sendHtml(
+                res,
+                200,
+                renderResultPage(
+                  refreshed.status === "completed" ? "Already Completed" : "Already Executing",
+                  "Your approval was already accepted. This duplicate submission was blocked to prevent double execution.",
+                  true,
+                ),
+              );
+              return;
+            }
             sendHtml(
               res,
               400,
@@ -411,7 +427,11 @@ export async function createVaultHttpServer(opts: {
         }
 
         const requestedCents =
-          parsed.executor === "virtual_card" ? parsed.params.maxAmountCents : 0;
+          parsed.executor === "virtual_card"
+            ? parsed.params.maxAmountCents
+            : parsed.executor === "secret_http"
+              ? (parsed.maxAmountCents ?? 0)
+              : 0;
         const policyCheck = checkSpendAndIdentityPolicy({
           policy,
           executor: parsed.executor,

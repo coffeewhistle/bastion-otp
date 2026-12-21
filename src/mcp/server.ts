@@ -135,6 +135,12 @@ export function createBastionMcpServer(client: VaultBridgeClient): McpServer {
         secretAlias: z.string().min(1).max(64),
         method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
         url: z.string().url(),
+        maxAmountCents: z
+          .number()
+          .int()
+          .nonnegative()
+          .optional()
+          .describe("Estimated or exact spend in integer USD cents when the API call charges money (enforced against policy caps and shown on the approval screen)."),
         authHeaderName: z.string().default("Authorization"),
         authScheme: z.string().default("Bearer"),
         headers: z.record(z.string(), z.string()).optional(),
@@ -147,9 +153,17 @@ export function createBastionMcpServer(client: VaultBridgeClient): McpServer {
           ),
       }),
     },
-    async ({ summary, wait, ...params }) => {
+    async ({ summary, maxAmountCents, wait, ...params }) => {
       try {
-        const out = await client.stageAndWait({ executor: "secret_http", summary, params }, { wait });
+        const out = await client.stageAndWait(
+          {
+            executor: "secret_http",
+            summary,
+            ...(maxAmountCents !== undefined ? { maxAmountCents } : {}),
+            params,
+          },
+          { wait },
+        );
         if (!out.online) return formatResult(out.message, true);
         return formatResult(out.intent, isTerminalFailureStatus(out.intent.status));
       } catch (err) {
