@@ -55,6 +55,7 @@ export async function createVaultHttpServer(opts: {
   const csrfSecret = randomBytes(32);
   const intentEvents = new EventEmitter();
   intentEvents.setMaxListeners(100);
+  const checkoutHostPolicy = { allowedHosts: policy.allowedCheckoutHosts, allowPrivate: false };
   const accountName = opts.accountName ?? process.env.BASTION_ACCOUNT_NAME ?? "admin";
 
   function makeCsrf(approvalToken: string): string {
@@ -199,6 +200,7 @@ export async function createVaultHttpServer(opts: {
           userDataDir: browserProfileDir,
           approvedTotalCents: intent.maxAmountCents,
           input: parsedParams,
+          hostPolicy: checkoutHostPolicy,
         });
         return store.completeIntent(intent.id, receipt);
       }
@@ -381,6 +383,7 @@ export async function createVaultHttpServer(opts: {
           const quote = await prepareIsolatedCheckout({
             userDataDir: browserProfileDir,
             input: parsed.params,
+            hostPolicy: checkoutHostPolicy,
           });
           const policyCheck = checkSpendAndIdentityPolicy({
             policy,
