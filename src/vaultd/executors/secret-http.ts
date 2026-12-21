@@ -13,6 +13,57 @@ export const SecretHttpInputSchema = z.object({
 
 export type SecretHttpInput = z.infer<typeof SecretHttpInputSchema>;
 
+/** Upstream response bodies larger than this are truncated (after secret redaction). */
+export const SECRET_HTTP_MAX_RESPONSE_BYTES = 512 * 1024;
+
+export interface SecretHttpResult {
+  status: number;
+  bodyText: string;
+  /** True when the upstream body exceeded the response cap and was cut short. */
+  truncated: boolean;
+}
+
+/** Longest form a secret can take after the redaction variants (raw, URL-encoded, Base64). */
+function longestRedactionVariantBytes(secrets: readonly string[]): number {
+  let longest = 0;
+  for (const raw of secrets) {
+    if (!raw) continue;
+    const variants = [raw, encodeURIComponent(raw), Buffer.from(raw, "utf8").toString("base64")];
+    for (const v of variants) longest = Math.max(longest, Buffer.byteLength(v, "utf8"));
+  }
+  return longest;
+}
+
+/**
+ * Reads at most `limitBytes` of the body and cancels the rest of the stream, so a hostile or
+ * misconfigured upstream cannot make the vault buffer an unbounded response.
+ */
+async function readBodyCapped(res: Response, limitBytes: number): Promise<{ bytes: Buffer; overflow: boolean }> {
+  if (!res.body) return { bytes: Buffer.alloc(0), overflow: false };
+  const reader = res.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  let overflow = false;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = Buffer.from(value);
+      if (total + chunk.length > limitBytes) {
+        chunks.push(chunk.subarray(0, limitBytes - total));
+        total = limitBytes;
+        overflow = true;
+        break;
+      }
+      chunks.push(chunk);
+      total += chunk.length;
+    }
+  } finally {
+    if (overflow) await reader.cancel().catch(() => undefined);
+  }
+  return { bytes: Buffer.concat(chunks), overflow };
+}
+
 type StructuredSecret =
   | { kind: "json_fields"; fields: Record<string, string> }
   | { kind: "headers"; headers: Record<string, string> };
@@ -58,7 +109,9 @@ export async function executeSecretHttp(params: {
     authHeaderName?: string;
     authScheme?: string;
   };
-}): Promise<{ status: number; bodyText: string }> {
+  /** Test hook; production callers use SECRET_HTTP_MAX_RESPONSE_BYTES. */
+  maxResponseBytes?: number;
+}): Promise<SecretHttpResult> {
   const valid = SecretHttpInputSchema.parse(params.input);
   const parsedUrl = new URL(valid.url);
   if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
@@ -115,9 +168,18 @@ export async function executeSecretHttp(params: {
     signal: AbortSignal.timeout(20_000),
   });
 
-  const rawText = await res.text();
-  return {
-    status: res.status,
-    bodyText: redactSecrets(rawText, secretsToRedact),
-  };
+  // Read a little past the cap so a secret straddling the cut point is still fully visible to the
+  // redactor; the redacted text is then truncated, never the raw text. When the read itself was cut
+  // short, its last bytes may hold an incomplete secret the redactor cannot recognize, and earlier
+  // redactions shrink the text enough to pull that fragment back under the cap. So the final `margin`
+  // bytes are always dropped (+4 covers a multi-byte character split by the cut).
+  const cap = params.maxResponseBytes ?? SECRET_HTTP_MAX_RESPONSE_BYTES;
+  const margin = longestRedactionVariantBytes(secretsToRedact) + 4;
+  const { bytes, overflow } = await readBodyCapped(res, cap + margin);
+  const redactedBytes = Buffer.from(redactSecrets(bytes.toString("utf8"), secretsToRedact), "utf8");
+  const safeLength = overflow ? Math.max(0, redactedBytes.length - margin) : redactedBytes.length;
+  const keep = Math.min(cap, safeLength);
+  const truncated = overflow || keep < redactedBytes.length;
+  const bodyText = redactedBytes.subarray(0, keep).toString("utf8");
+  return { status: res.status, bodyText, truncated };
 }

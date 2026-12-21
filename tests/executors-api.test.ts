@@ -1,6 +1,6 @@
 import { createServer, type Server } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { executeSecretHttp } from "../src/vaultd/executors/secret-http.js";
+import { executeSecretHttp, SECRET_HTTP_MAX_RESPONSE_BYTES } from "../src/vaultd/executors/secret-http.js";
 import { mintSingleUseVirtualCard } from "../src/vaultd/executors/virtual-card.js";
 
 describe("virtual_card & secret_http executors", () => {
@@ -37,6 +37,37 @@ describe("virtual_card & secret_http executors", () => {
       if (req.url === "/echo-secret") {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ authSeen: req.headers.authorization, ok: true }));
+        return;
+      }
+
+      if (req.url === "/echo-headers") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ headers: req.headers }));
+        return;
+      }
+
+      if (req.url === "/big") {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end("A".repeat(SECRET_HTTP_MAX_RESPONSE_BYTES * 2));
+        return;
+      }
+
+      if (req.url?.startsWith("/echo-then-cut")) {
+        // Earlier echoes shrink when redacted; the last copy is cut off by the read limit.
+        const secret = "cf_live_token_xyz987_abcdefghijklmnop";
+        const pad = Number(new URL(req.url, "http://x").searchParams.get("pad"));
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end(`${secret} ${secret} ${secret} ${"B".repeat(pad)}${secret}${"C".repeat(400)}`);
+        return;
+      }
+
+      if (req.url?.startsWith("/straddle")) {
+        // Place the secret so that it crosses the 1 KiB test cap boundary.
+        const secret = "cf_live_token_xyz987";
+        const cap = 1024;
+        const body = "B".repeat(cap - 5) + secret + "C".repeat(cap);
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end(body);
         return;
       }
 
@@ -150,5 +181,118 @@ describe("virtual_card & secret_http executors", () => {
     expect(res.bodyText).toContain('"cost":1108');
     expect(res.bodyText).toContain('"agreeToTerms":"yes"');
     expect(res.bodyText).toContain("[REDACTED]");
+  });
+  it("strips caller-supplied headers that shadow the injected auth header, case-insensitively", async () => {
+    const host = new URL(baseUrl).host;
+    const res = await executeSecretHttp({
+      secretValue: "cf_live_token_xyz987",
+      allowedHosts: [host],
+      input: {
+        secretAlias: "cloudflare",
+        method: "GET",
+        url: `${baseUrl}/echo-headers`,
+        headers: {
+          authorization: "Bearer attacker-supplied",
+          AUTHORIZATION: "Bearer attacker-supplied-2",
+          "X-Trace": "keep-me",
+        },
+      },
+    });
+
+    const seen = (JSON.parse(res.bodyText) as { headers: Record<string, string> }).headers;
+    expect(res.bodyText).not.toContain("attacker-supplied");
+    expect(seen["x-trace"]).toBe("keep-me");
+    // The secret itself is scrubbed from the echoed header, proving the vault's value was the one sent.
+    expect(seen["authorization"]).toBe("Bearer [REDACTED]");
+  });
+
+  it("strips shadowing of a custom authHeaderName and of structured header secrets", async () => {
+    const host = new URL(baseUrl).host;
+    const custom = await executeSecretHttp({
+      secretValue: "cf_live_token_xyz987",
+      allowedHosts: [host],
+      input: {
+        secretAlias: "svc",
+        method: "GET",
+        url: `${baseUrl}/echo-headers`,
+        authHeaderName: "X-Api-Key",
+        authScheme: "",
+        headers: { "x-API-key": "attacker-supplied" },
+      },
+    });
+    const customSeen = (JSON.parse(custom.bodyText) as { headers: Record<string, string> }).headers;
+    expect(customSeen["x-api-key"]).toBe("[REDACTED]");
+
+    const structured = await executeSecretHttp({
+      secretValue: JSON.stringify({
+        __bastion_secret: "headers",
+        headers: { "X-Auth-Key": "real_header_secret_42" },
+      }),
+      allowedHosts: [host],
+      input: {
+        secretAlias: "svc2",
+        method: "GET",
+        url: `${baseUrl}/echo-headers`,
+        headers: { "x-auth-key": "attacker-supplied" },
+      },
+    });
+    const structuredSeen = (JSON.parse(structured.bodyText) as { headers: Record<string, string> }).headers;
+    expect(structured.bodyText).not.toContain("attacker-supplied");
+    expect(structuredSeen["x-auth-key"]).toBe("[REDACTED]");
+  });
+
+  it("marks small responses as not truncated", async () => {
+    const host = new URL(baseUrl).host;
+    const res = await executeSecretHttp({
+      secretValue: "cf_live_token_xyz987",
+      allowedHosts: [host],
+      input: { secretAlias: "cloudflare", method: "GET", url: `${baseUrl}/echo-secret` },
+    });
+    expect(res.truncated).toBe(false);
+  });
+
+  it("truncates oversized upstream bodies to the response cap and flags truncated: true", async () => {
+    const host = new URL(baseUrl).host;
+    const res = await executeSecretHttp({
+      secretValue: "cf_live_token_xyz987",
+      allowedHosts: [host],
+      input: { secretAlias: "cloudflare", method: "GET", url: `${baseUrl}/big` },
+    });
+    expect(res.status).toBe(200);
+    expect(res.truncated).toBe(true);
+    expect(Buffer.byteLength(res.bodyText, "utf8")).toBe(SECRET_HTTP_MAX_RESPONSE_BYTES);
+  });
+
+  it("never leaks a cut-off secret when earlier redactions shrink the text", async () => {
+    const secret = "cf_live_token_xyz987_abcdefghijklmnop";
+    for (let pad = 0; pad < 200; pad++) {
+      const res = await executeSecretHttp({
+        secretValue: secret,
+        allowedHosts: [new URL(baseUrl).host],
+        maxResponseBytes: 200,
+        input: { secretAlias: "cloudflare", method: "GET", url: `${baseUrl}/echo-then-cut?pad=${pad}` },
+      });
+      expect(res.truncated).toBe(true);
+      expect(res.bodyText, `pad=${pad}`).not.toContain(secret.slice(0, 4));
+    }
+  });
+
+  it("never leaks a fragment of a secret that straddles the truncation boundary", async () => {
+    const host = new URL(baseUrl).host;
+    const secret = "cf_live_token_xyz987";
+    const res = await executeSecretHttp({
+      secretValue: secret,
+      allowedHosts: [host],
+      maxResponseBytes: 1024,
+      input: { secretAlias: "cloudflare", method: "GET", url: `${baseUrl}/straddle` },
+    });
+    expect(res.truncated).toBe(true);
+    expect(Buffer.byteLength(res.bodyText, "utf8")).toBeLessThanOrEqual(1024);
+    // Everything before the secret that survives is upstream padding (or part of the redaction marker).
+    expect(res.bodyText).toMatch(/^B+[[\]A-Z]*$/);
+    // No prefix of the secret (>= 4 chars) may survive anywhere in the output.
+    for (let len = 4; len <= secret.length; len++) {
+      expect(res.bodyText).not.toContain(secret.slice(0, len));
+    }
   });
 });

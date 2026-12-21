@@ -23,7 +23,7 @@
         },
         {
           "slug": "policy-check-cli",
-          "status": "open",
+          "status": "done",
           "tier": 1,
           "title": "Add `bastion-admin policy-check` command",
           "summary": "Validate /etc/bastion-otp/policy.json (or a custom path) against PolicySchema and warn on risky settings (e.g., requireTailscaleIdentity=false with non-localhost publicBaseUrl).",
@@ -49,7 +49,7 @@
         },
         {
           "slug": "secret-http-query-and-header-controls",
-          "status": "open",
+          "status": "done",
           "tier": 1,
           "title": "Add header denylist and response size cap to secret_http",
           "summary": "Prevent caller-supplied headers from shadowing/overriding the injected auth header (case-insensitively) and cap huge upstream responses cleanly.",
@@ -61,7 +61,7 @@
         },
         {
           "slug": "mcp-stdio-e2e-test",
-          "status": "open",
+          "status": "done",
           "tier": 1,
           "title": "Add full stdio MCP protocol integration test",
           "summary": "Spawn the compiled dist/mcp/index.js over real stdio with an MCP client to verify tools/list and offline fast-fail end-to-end.",
