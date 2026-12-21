@@ -13,6 +13,8 @@ export const PolicySchema = z.object({
     .array(z.enum(["virtual_card", "isolated_checkout", "secret_http"]))
     .default(["virtual_card", "isolated_checkout", "secret_http"]),
   notifyWebhookUrl: z.string().url().optional(),
+  /** Optional merchant hostnames (subdomains included) isolated_checkout may visit. Empty = any public host. */
+  allowedCheckoutHosts: z.array(z.string().min(1)).default([]),
 });
 
 export type PolicyConfig = z.infer<typeof PolicySchema>;
