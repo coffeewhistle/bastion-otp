@@ -284,4 +284,33 @@ describe("virtual_card & secret_http executors", () => {
       ).rejects.toThrow(/reserved for vault internals/);
     }
   });
+  it("sends secrets only over https (plain http is allowed to loopback only)", async () => {
+    await expect(
+      executeSecretHttp({
+        secretValue: "cf_live_token_xyz987",
+        allowedHosts: ["api.example.com"],
+        input: { secretAlias: "svc", method: "GET", url: "http://api.example.com/v1" },
+      }),
+    ).rejects.toThrow(/only sent over https/);
+  });
+
+  it("does not let a port-less allowlist entry authorize a non-default port", async () => {
+    await expect(
+      executeSecretHttp({
+        secretValue: "cf_live_token_xyz987",
+        allowedHosts: ["api.example.com"],
+        input: { secretAlias: "svc", method: "GET", url: "https://api.example.com:8443/v1" },
+      }),
+    ).rejects.toThrow(/not in allowedHosts/);
+  });
+
+  it("refuses the privacy_api_key alias, which is reserved for the capped virtual_card executor", async () => {
+    await expect(
+      executeSecretHttp({
+        secretValue: "priv_key",
+        allowedHosts: ["api.privacy.com"],
+        input: { secretAlias: "privacy_api_key", method: "POST", url: "https://api.privacy.com/v1/cards" },
+      }),
+    ).rejects.toThrow(/reserved for the virtual_card executor/);
+  });
 });
