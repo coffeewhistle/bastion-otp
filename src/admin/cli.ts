@@ -18,7 +18,7 @@ export async function runAdminCommand(
 ): Promise<string> {
   const [cmd, ...rest] = args;
   if (!cmd || cmd === "--help" || cmd === "-h" || cmd === "help") {
-    return "Usage: bastion-admin <init-client-token | enroll | secret-set | secret-list | secret-delete | emergency-lock [on|off] | audit-verify>";
+    return "Usage: bastion-admin <init-client-token | enroll | card-set | card-delete | secret-set | secret-list | secret-delete | emergency-lock [on|off] | audit-verify>";
   }
 
   const dataDir = envOpts?.dataDir ?? process.env.BASTION_DATA_DIR ?? "/var/lib/bastion-otp";
@@ -75,6 +75,29 @@ export async function runAdminCommand(
       return `${qrAscii}\n${uri}\nTOTP enrollment active for '${accountName}'.`;
     }
 
+    if (cmd === "card-set") {
+      const [rawPan, expMonth, expYear, cvv, ...labelParts] = rest;
+      const pan = (rawPan ?? "").replace(/[\s-]/g, "");
+      if (!/^\d{13,19}$/.test(pan) || !/^\d{2}$/.test(expMonth ?? "") || !/^\d{2,4}$/.test(expYear ?? "") || !/^\d{3,4}$/.test(cvv ?? "")) {
+        throw new Error("Usage: bastion-admin card-set <pan> <MM> <YYYY> <cvv> [label]");
+      }
+      const normalizedYear = expYear!.length === 2 ? `20${expYear}` : expYear!;
+      const label = labelParts.join(" ").trim() || "Vaulted Capped Card";
+      const lastFour = pan.slice(-4);
+      store.setSecret(
+        "__static_capped_card",
+        JSON.stringify({ pan, expMonth, expYear: normalizedYear, cvv, lastFour, label }),
+        ["static-card"],
+      );
+      return `Saved encrypted capped card ending in ${lastFour} (${label}).`;
+    }
+
+    if (cmd === "card-delete") {
+      return store.deleteSecret("__static_capped_card")
+        ? "Deleted vaulted capped card."
+        : "No vaulted capped card stored.";
+    }
+
     if (cmd === "secret-set") {
       const [alias, value, hostsCsv] = rest;
       if (!alias || !value) {
@@ -113,7 +136,7 @@ export async function runAdminCommand(
     }
 
     throw new Error(
-      "Commands: init-client-token | enroll | secret-set | secret-list | secret-delete | emergency-lock [on|off] | audit-verify",
+      "Commands: init-client-token | enroll | card-set | card-delete | secret-set | secret-list | secret-delete | emergency-lock [on|off] | audit-verify",
     );
   } finally {
     store.close();

@@ -37,9 +37,18 @@ describe("bastion-admin CLI operations", () => {
       dataDir: dir,
       keyFile,
     });
+    const cardOut = await runAdminCommand(
+      ["card-set", "4111-2222-3333-4444", "08", "2029", "987", "Privacy $20 Cap"],
+      { dataDir: dir, keyFile },
+    );
+    expect(cardOut).toContain("4444");
+    expect(cardOut).not.toContain("4111222233334444");
+    expect(cardOut).not.toContain("987");
+
     const listOut = await runAdminCommand(["secret-list"], { dataDir: dir, keyFile });
     expect(listOut).toContain("privacy_api_key");
     expect(listOut).not.toContain("priv_123");
+    expect(listOut).not.toContain("__static_capped_card");
 
     const auditOut = await runAdminCommand(["audit-verify"], { dataDir: dir, keyFile });
     expect(auditOut).toContain("Audit chain intact");

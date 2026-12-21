@@ -131,17 +131,52 @@ export async function createVaultHttpServer(opts: {
       const parsedParams = JSON.parse(intent.paramsJson);
       if (intent.executor === "virtual_card") {
         const keySecret = store.getSecretValue("privacy_api_key");
-        if (!keySecret) {
-          throw new Error("Vault secret 'privacy_api_key' is not configured");
+        if (keySecret) {
+          const minted = await mintSingleUseVirtualCard({
+            privacyApiKey: keySecret.value,
+            intentId: intent.id,
+            input: parsedParams,
+            apiBaseUrl: opts.privacyApiBaseUrl,
+          });
+          store.appendAudit("virtual_card_minted", { intentId: intent.id, ...minted.auditRecord });
+          return store.completeIntent(intent.id, minted.agentResponse);
         }
-        const minted = await mintSingleUseVirtualCard({
-          privacyApiKey: keySecret.value,
-          intentId: intent.id,
-          input: parsedParams,
-          apiBaseUrl: opts.privacyApiBaseUrl,
-        });
-        store.appendAudit("virtual_card_minted", { intentId: intent.id, ...minted.auditRecord });
-        return store.completeIntent(intent.id, minted.agentResponse);
+
+        const staticCardSecret = store.getSecretValue("__static_capped_card");
+        if (staticCardSecret) {
+          const validInput = VirtualCardInputSchema.parse(parsedParams);
+          const card = JSON.parse(staticCardSecret.value) as {
+            pan: string;
+            cvv: string;
+            expMonth: string;
+            expYear: string;
+            lastFour: string;
+            label?: string;
+          };
+          store.appendAudit("vaulted_card_released", {
+            intentId: intent.id,
+            lastFour: card.lastFour,
+            merchantLabel: validInput.merchantLabel,
+            expectedDomain: validInput.expectedDomain,
+            maxAmountCents: validInput.maxAmountCents,
+          });
+          return store.completeIntent(intent.id, {
+            cardToken: "vaulted_static_card",
+            pan: card.pan,
+            cvv: card.cvv,
+            expMonth: card.expMonth,
+            expYear: card.expYear,
+            lastFour: card.lastFour,
+            maxAmountCents: validInput.maxAmountCents,
+            singleUse: false,
+            source: "vaulted_static_card",
+            label: card.label ?? "Vaulted Capped Card",
+          });
+        }
+
+        throw new Error(
+          "No card source configured. Run 'bastion-admin card-set <pan> <MM> <YYYY> <cvv>' or 'bastion-admin secret-set privacy_api_key <KEY> api.privacy.com'.",
+        );
       }
 
       if (intent.executor === "secret_http") {
@@ -298,8 +333,14 @@ export async function createVaultHttpServer(opts: {
       }
 
       if (req.method === "GET" && url.pathname === "/api/capabilities") {
+        const cardMode = store.getSecretValue("privacy_api_key")
+          ? "privacy_api"
+          : store.getSecretValue("__static_capped_card")
+            ? "static_card"
+            : "unconfigured";
         sendJson(res, 200, {
           totpEnrolled: store.isTotpEnrolled(),
+          cardMode,
           enabledExecutors: policy.enabledExecutors,
           maxPerTransactionCents: policy.maxPerTransactionCents,
           maxRolling24hCents: policy.maxRolling24hCents,

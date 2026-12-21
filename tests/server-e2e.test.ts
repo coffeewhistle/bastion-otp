@@ -139,4 +139,80 @@ describe("vaultd HTTP API + Apple Passwords Out-of-Band Approval UI", () => {
     expect(waitedJson.result.pan).toBe("4000111122229999");
     expect(waitedJson.result.maxAmountCents).toBe(1450);
   });
+
+  it("releases a vaulted static capped card when privacy_api_key is not configured, without logging PAN/CVV", async () => {
+    store.deleteSecret("privacy_api_key");
+    store.setSecret(
+      "__static_capped_card",
+      JSON.stringify({
+        pan: "4222333344445555",
+        cvv: "456",
+        expMonth: "09",
+        expYear: "2029",
+        lastFour: "5555",
+        label: "Privacy $20 Card",
+      }),
+      ["static-card"],
+    );
+
+    const capsRes = await fetch(`${vaultServer.localBaseUrl}/api/capabilities`, {
+      headers: { Authorization: `Bearer ${clientBearerToken}` },
+    });
+    const caps = (await capsRes.json()) as { cardMode: string; secretAliases: Array<{ alias: string }> };
+    expect(caps.cardMode).toBe("static_card");
+    expect(caps.secretAliases.some((s) => s.alias.startsWith("__"))).toBe(false);
+
+    const stageRes = await fetch(`${vaultServer.localBaseUrl}/api/intents`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${clientBearerToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        executor: "virtual_card",
+        summary: "Buy domain on Squarespace ($12.00)",
+        params: {
+          merchantLabel: "Squarespace",
+          expectedDomain: "squarespace.com",
+          maxAmountCents: 1200,
+        },
+      }),
+    });
+    expect(stageRes.status).toBe(201);
+    const staged = (await stageRes.json()) as { intentId: string; approvalToken: string };
+
+    const html = await (
+      await fetch(`${vaultServer.localBaseUrl}/approve/${staged.approvalToken}`, {
+        headers: { "Tailscale-User-Login": "operator@github" },
+      })
+    ).text();
+    const csrf = html.match(/name="csrf" value="([^"]+)"/)![1]!;
+
+    const approveRes = await fetch(`${vaultServer.localBaseUrl}/approve/${staged.approvalToken}`, {
+      method: "POST",
+      headers: {
+        "Tailscale-User-Login": "operator@github",
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({
+        csrf,
+        decision: "approve",
+        totp: generateTotpCode(seed),
+      }),
+    });
+    expect(approveRes.status).toBe(200);
+
+    const intentRes = await fetch(`${vaultServer.localBaseUrl}/api/intents/${staged.intentId}`, {
+      headers: { Authorization: `Bearer ${clientBearerToken}` },
+    });
+    const done = (await intentRes.json()) as { status: string; result: { pan: string; lastFour: string; source: string } };
+    expect(done.status).toBe("completed");
+    expect(done.result.pan).toBe("4222333344445555");
+    expect(done.result.lastFour).toBe("5555");
+    expect(done.result.source).toBe("vaulted_static_card");
+
+    const auditDump = JSON.stringify(store.listRecentAudit(20));
+    expect(auditDump).not.toContain("4222333344445555");
+    expect(auditDump).not.toContain("456");
+  });
 });

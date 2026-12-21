@@ -20,7 +20,7 @@ Because the approval form uses `autocomplete="one-time-code"` over HTTPS, iPhone
 |---|---|
 | `vault_list_capabilities` | Checks if the vault is online and returns enabled executors, spend caps, rolling 24h spend, and configured secret *aliases* (never values). |
 | `vault_request_api_call` | Runs an HTTP request from the vault host using a named secret alias. Enforces per-secret host allowlists, disables redirects, and scrubs echoed secrets (raw, URL-encoded, Base64) from the response. |
-| `vault_request_virtual_card` | Mints a `SINGLE_USE` Privacy.com virtual card capped at `maxAmountCents`. Audit logs store only the card token and last four digits. |
+| `vault_request_virtual_card` | Mints a `SINGLE_USE` Privacy.com virtual card capped at `maxAmountCents` (or releases a free pre-capped card stored via `bastion-admin card-set`). Audit logs store only the last four digits. |
 | `vault_prepare_checkout` | Phase 1 (read-only): loads `checkoutUrl` in the vault's isolated headless Chromium, scrapes the total, and takes a review screenshot. |
 | `vault_execute_checkout` | Phase 2 (TOTP-gated): shows you the Phase 1 screenshot and total, then re-checks the live page total right before clicking submit. Aborts if the total increased by even `$0.01`. |
 | `vault_check_intent` | Checks status or fetches the result of a staged intent. |
