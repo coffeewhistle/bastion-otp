@@ -87,43 +87,44 @@ node dist/vaultd/main.js
 
 For real use, run `vaultd` on a separate machine so the agent host cannot read `master.key` or `vault.db`.
 
-## Production deploy (Proxmox LXC + Tailscale)
+## Production deploy (Proxmox VE LXC + Tailscale)
 
-Package a release tarball from your built repo:
+Run the Proxmox installer directly on your Proxmox VE host shell (similar to Proxmox VE Community Scripts):
 
 ```bash
-tar -czf bastion-otp-release.tar.gz package.json package-lock.json dist deploy
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/coffeewhistle/bastion-otp/main/deploy/proxmox/install.sh)"
 ```
 
-Copy `deploy/proxmox/create-lxc.sh`, `deploy/proxmox/push-release.sh`, and `bastion-otp-release.tar.gz` to your Proxmox host, then run:
+The script asks for a CTID, hostname, storage pool, and whether you want Playwright Chromium installed, then:
+1. Spins up an unprivileged Debian 12 LXC (`--onboot 1`) with `/dev/net/tun` passthrough.
+2. Disables and masks `sshd` (all container admin happens over `pct exec`).
+3. Installs Node 22 + Tailscale, clones and builds BastionOTP into `/opt/bastion-otp`, generates a `0400 root:root` master key at `/etc/bastion-otp/master.key`, installs the sandboxed systemd unit, and adds a `bastion-admin` wrapper to `/usr/local/bin`.
+
+When it finishes, run the 4 printed commands from your Proxmox host:
 
 ```bash
-CTID=240 bash create-lxc.sh
-bash push-release.sh 240 bastion-otp-release.tar.gz
-
+# 1. Join Tailscale and expose localhost:8787 over Tailscale HTTPS
 pct exec 240 -- tailscale up --hostname=bastion
 pct exec 240 -- tailscale serve --bg 8787
-```
 
-`create-lxc.sh` spins up an unprivileged Debian 12 container, disables and masks `sshd` (all admin happens over `pct exec`), installs Node 22 + Tailscale, and generates a `0400 root:root` master key at `/etc/bastion-otp/master.key`.
+# 2. Set your https://bastion.<tailnet>.ts.net URL, Tailscale login, and spend caps
+pct exec -it 240 -- nano /etc/bastion-otp/policy.json
 
-Next, edit `/etc/bastion-otp/policy.json` (`pct exec -it 240 -- nano /etc/bastion-otp/policy.json`) to set your `https://bastion.<tailnet>.ts.net` URL, `allowedTailscaleUsers`, and spend limits. Then enroll and start the service:
+# 3. Scan the QR with your authenticator app, then mint your workstation's MCP client token
+#    (Save https://bastion.<tailnet>.ts.net on the authenticator entry for one-tap autofill)
+pct exec -it 240 -- bastion-admin enroll --account admin
+pct exec 240 -- bastion-admin init-client-token
 
-```bash
-# Scan QR with your authenticator app (save https://bastion.<tailnet>.ts.net on the entry for one-tap autofill)
-pct exec -it 240 -- node /opt/bastion-otp/dist/admin/cli.js enroll --account admin
+# Optional: add host-allowlisted API keys
+pct exec 240 -- bastion-admin secret-set privacy_api_key "<KEY>" api.privacy.com
 
-# Mint the client token for your workstation's MCP config
-pct exec 240 -- node /opt/bastion-otp/dist/admin/cli.js init-client-token
-
-# Optional: add scoped API keys (host-allowlisted)
-pct exec 240 -- node /opt/bastion-otp/dist/admin/cli.js secret-set privacy_api_key "<KEY>" api.privacy.com
-
-# Start the sandboxed systemd unit
+# 4. Start the service
 pct exec 240 -- systemctl enable --now bastion-otp.service
 ```
 
-> **Not using Proxmox?** `deploy/proxmox/bastion-otp.service` is a standard hardened systemd unit. You can run the same setup on any Debian/Ubuntu VM or Raspberry Pi.
+> **Prefer offline tarball deploys or not using Proxmox?**
+> - For manual `pct push` deploys without git inside the LXC, use [create-lxc.sh](./deploy/proxmox/create-lxc.sh) and [push-release.sh](./deploy/proxmox/push-release.sh).
+> - For any Debian/Ubuntu VM or Raspberry Pi, [bastion-otp.service](./deploy/proxmox/bastion-otp.service) is a standard hardened systemd unit.
 
 ## Connect your MCP client
 
