@@ -5,7 +5,7 @@ set -euo pipefail
 #   CTID=240 STORAGE=local-lvm BRIDGE=vmbr0 bash create-lxc.sh
 
 CTID="${CTID:-240}"
-HOSTNAME="${HOSTNAME:-bastion}"
+CT_HOSTNAME="${CT_HOSTNAME:-bastion}"
 STORAGE="${STORAGE:-local-lvm}"
 BRIDGE="${BRIDGE:-vmbr0}"
 TEMPLATE_STORAGE="${TEMPLATE_STORAGE:-local}"
@@ -15,9 +15,9 @@ pveam update
 TEMPLATE=$(pveam available -section system | awk '/debian-12-standard/ {print $2}' | tail -n1)
 pveam download "$TEMPLATE_STORAGE" "$TEMPLATE"
 
-echo "==> Creating unprivileged Debian 12 LXC ($CTID - $HOSTNAME)..."
+echo "==> Creating unprivileged Debian 12 LXC ($CTID - $CT_HOSTNAME)..."
 pct create "$CTID" "${TEMPLATE_STORAGE}:vztmpl/${TEMPLATE}" \
-  --hostname "$HOSTNAME" \
+  --hostname "$CT_HOSTNAME" \
   --unprivileged 1 \
   --features nesting=1,keyctl=1 \
   --cores 2 \

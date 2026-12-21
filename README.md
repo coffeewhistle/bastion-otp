@@ -98,7 +98,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/coffeewhistle/bastion-ot
 The script asks for a CTID, hostname, storage pool, and whether you want Playwright Chromium installed, then:
 1. Spins up an unprivileged Debian 12 LXC (`--onboot 1`) with `/dev/net/tun` passthrough.
 2. Disables and masks `sshd` (all container admin happens over `pct exec`).
-3. Installs Node 22 + Tailscale, clones and builds BastionOTP into `/opt/bastion-otp`, generates a `0400 root:root` master key at `/etc/bastion-otp/master.key`, installs the sandboxed systemd unit, and adds a `bastion-admin` wrapper to `/usr/local/bin`.
+3. Installs Node 22 + Tailscale, clones and builds BastionOTP into `/opt/bastion-otp`, generates a `0400 root:root` master key at `/etc/bastion-otp/master.key`, installs the sandboxed systemd unit, and adds a `bastion-admin` wrapper to `/usr/bin`.
 
 When it finishes, run the 4 printed commands from your Proxmox host:
 

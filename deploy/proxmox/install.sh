@@ -6,7 +6,7 @@ set -euo pipefail
 #   bash -c "$(curl -fsSL https://raw.githubusercontent.com/coffeewhistle/bastion-otp/main/deploy/proxmox/install.sh)"
 #
 # Optional env overrides (for unattended runs, set NONINTERACTIVE=1):
-#   CTID=240 HOSTNAME=bastion CORES=2 RAM_MB=2048 DISK_GB=8 STORAGE=local-lvm
+#   CTID=240 CT_HOSTNAME=bastion CORES=2 RAM_MB=2048 DISK_GB=8 STORAGE=local-lvm
 #   TEMPLATE_STORAGE=local BRIDGE=vmbr0 INSTALL_PLAYWRIGHT=1
 #   TAILSCALE_USER=you@example.com MAX_TX_CENTS=15000 MAX_24H_CENTS=30000
 
@@ -74,7 +74,7 @@ header
 require_proxmox_root
 
 DEFAULT_CTID="${CTID:-$(pvesh get /cluster/nextid 2>/dev/null || echo 240)}"
-DEFAULT_HOSTNAME="${HOSTNAME:-bastion}"
+DEFAULT_HOSTNAME="${CT_HOSTNAME:-bastion}"
 DEFAULT_STORAGE="${STORAGE:-$(detect_default_storage rootdir local-lvm)}"
 DEFAULT_TEMPLATE_STORAGE="${TEMPLATE_STORAGE:-$(detect_default_storage vztmpl local)}"
 DEFAULT_BRIDGE="${BRIDGE:-vmbr0}"
@@ -87,7 +87,7 @@ DEFAULT_MAX_TX="${MAX_TX_CENTS:-15000}"
 DEFAULT_MAX_24H="${MAX_24H_CENTS:-30000}"
 
 prompt_val "Container ID (CTID)" "$DEFAULT_CTID" CTID
-prompt_val "Hostname (also used for Tailscale)" "$DEFAULT_HOSTNAME" HOSTNAME
+prompt_val "Hostname (also used for Tailscale)" "$DEFAULT_HOSTNAME" CT_HOSTNAME
 prompt_val "Rootfs storage pool" "$DEFAULT_STORAGE" STORAGE
 prompt_val "Template storage pool" "$DEFAULT_TEMPLATE_STORAGE" TEMPLATE_STORAGE
 prompt_val "Network bridge" "$DEFAULT_BRIDGE" BRIDGE
@@ -115,9 +115,9 @@ if ! pveam list "$TEMPLATE_STORAGE" | grep -q "$TEMPLATE"; then
 fi
 msg_ok "Template ready: ${TEMPLATE}"
 
-msg_info "Creating unprivileged Debian 12 LXC ${CTID} (${HOSTNAME})..."
+msg_info "Creating unprivileged Debian 12 LXC ${CTID} (${CT_HOSTNAME})..."
 pct create "$CTID" "${TEMPLATE_STORAGE}:vztmpl/${TEMPLATE}" \
-  --hostname "$HOSTNAME" \
+  --hostname "$CT_HOSTNAME" \
   --unprivileged 1 \
   --features nesting=1,keyctl=1 \
   --cores "$CORES" \
@@ -192,11 +192,15 @@ pct exec "$CTID" -- env REPO_URL="$REPO_URL" REPO_BRANCH="$REPO_BRANCH" INSTALL_
 
   cp /opt/bastion-otp/deploy/proxmox/bastion-otp.service /etc/systemd/system/bastion-otp.service
 
-  cat > /usr/local/bin/bastion-admin <<'\''WRAP'\''
+  cat > /usr/bin/bastion-admin <<'\''WRAP'\''
 #!/usr/bin/env bash
-exec /usr/bin/node /opt/bastion-otp/dist/admin/cli.js "$@"
+set -euo pipefail
+/usr/bin/node /opt/bastion-otp/dist/admin/cli.js "$@"
+if id -u bastion >/dev/null 2>&1 && [ -d /var/lib/bastion-otp ]; then
+  chown -R bastion:bastion /var/lib/bastion-otp
+fi
 WRAP
-  chmod 0755 /usr/local/bin/bastion-admin
+  chmod 0755 /usr/bin/bastion-admin
 
   systemctl daemon-reload
 '
@@ -215,7 +219,7 @@ fi
 
 pct exec "$CTID" -- bash -euo pipefail -c "cat > /etc/bastion-otp/policy.json <<'EOF'
 {
-  \"publicBaseUrl\": \"https://${HOSTNAME}.YOUR-TAILNET.ts.net\",
+  \"publicBaseUrl\": \"https://${CT_HOSTNAME}.YOUR-TAILNET.ts.net\",
   \"maxPerTransactionCents\": ${DEFAULT_MAX_TX},
   \"maxRolling24hCents\": ${DEFAULT_MAX_24H},
   \"intentTtlSeconds\": 600,
@@ -231,13 +235,13 @@ msg_ok "Wrote root-owned /etc/bastion-otp/policy.json"
 
 echo ""
 echo -e "${GN}================================================================${CL}"
-echo -e "${GN} BastionOTP LXC ${CTID} (${HOSTNAME}) is ready!${CL}"
+echo -e "${GN} BastionOTP LXC ${CTID} (${CT_HOSTNAME}) is ready!${CL}"
 echo -e "${GN}================================================================${CL}"
 echo ""
 echo "Finish setup in 4 quick commands from this Proxmox host:"
 echo ""
 echo -e "  ${YW}1. Connect Tailscale HTTPS:${CL}"
-echo "     pct exec ${CTID} -- tailscale up --hostname=${HOSTNAME}"
+echo "     pct exec ${CTID} -- tailscale up --hostname=${CT_HOSTNAME}"
 echo "     pct exec ${CTID} -- tailscale serve --bg 8787"
 echo ""
 echo -e "  ${YW}2. Set your *.ts.net URL and allowed Tailscale user in policy.json:${CL}"
