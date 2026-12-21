@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { generateTotpCode, generateTotpSecretBase32 } from "../src/vaultd/crypto/totp.js";
 import { VaultStore } from "../src/vaultd/db/store.js";
 import { parsePolicyConfig } from "../src/vaultd/policy/policy.js";
-import { createVaultHttpServer, type RunningVaultServer } from "../src/vaultd/server.js";
+import { createVaultHttpServer, MAX_OPEN_INTENTS, type RunningVaultServer } from "../src/vaultd/server.js";
 
 describe("vaultd HTTP API + Apple Passwords Out-of-Band Approval UI", () => {
   let dir: string;
@@ -218,6 +218,24 @@ describe("vaultd HTTP API + Apple Passwords Out-of-Band Approval UI", () => {
     expect(released).toBeDefined();
     expect(released!.payloadJson).not.toContain("456");
   });
+  it("caps open intents so a runaway agent cannot flood the operator", async () => {
+    const stage = (n: number) =>
+      fetch(`${vaultServer.localBaseUrl}/api/intents`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${clientBearerToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          executor: "secret_http",
+          summary: `probe ${n}`,
+          params: { secretAlias: "a", method: "GET", url: `https://example.com/${n}` },
+        }),
+      });
+    for (let i = 0; i < MAX_OPEN_INTENTS; i++) expect((await stage(i)).status).toBe(201);
+    const over = await stage(999);
+    expect(over.status).toBe(429);
+    const count = store.rawDbForTests().prepare("SELECT COUNT(*) AS c FROM intents").get() as { c: number };
+    expect(count.c).toBe(MAX_OPEN_INTENTS);
+  });
+
   it("re-checks the rolling cap when promoting a prepared checkout (caps hold even with a prepared quote)", async () => {
     const prepared = store.createIntent({
       executor: "isolated_checkout",
