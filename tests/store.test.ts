@@ -88,4 +88,29 @@ describe("VaultStore SQLite WAL + Hash-Chained Audit + Atomic Intent Claims", ()
     const tampered = store.verifyAuditChain();
     expect(tampered.valid).toBe(false);
   });
+  it("does not burn an intent's strikes when the global lockout (not a wrong code) rejects the attempt", () => {
+    const seed = generateTotpSecretBase32();
+    store.enrollTotp("operator", seed);
+    const T0 = Date.now();
+    const mk = () =>
+      store.createIntent({ executor: "secret_http", summary: "s", params: { n: Math.random() }, maxAmountCents: 0, ttlSeconds: 600, nowMs: T0 });
+    const a = mk();
+    const b = mk();
+    const c = mk();
+    for (let i = 0; i < 2; i++) store.verifyAndClaimIntent(a.approvalToken, "000000", T0 + i);
+    for (let i = 0; i < 2; i++) store.verifyAndClaimIntent(b.approvalToken, "000000", T0 + 10 + i);
+    store.verifyAndClaimIntent(c.approvalToken, "000000", T0 + 20); // 5th failure -> global lockout
+
+    for (let i = 0; i < 5; i++) {
+      const r = store.verifyAndClaimIntent(b.approvalToken, generateTotpCode(seed, T0 + 100), T0 + 100 + i);
+      expect(r).toEqual({ ok: false, reason: "rate_limited" });
+    }
+    expect(store.getIntentById(b.id)?.status).toBe("pending");
+    expect(store.getIntentById(b.id)?.failedAttempts).toBe(2);
+
+    // After the 5-minute window the operator's correct code still works.
+    const later = T0 + 6 * 60_000;
+    const ok = store.verifyAndClaimIntent(b.approvalToken, generateTotpCode(seed, later), later);
+    expect(ok.ok).toBe(true);
+  });
 });

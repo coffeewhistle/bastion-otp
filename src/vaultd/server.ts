@@ -35,6 +35,9 @@ const StageRequestSchema = z.discriminatedUnion("executor", [
   }),
 ]);
 
+/** Upper bound on simultaneously open intents; stops a runaway agent from flooding the operator's phone. */
+export const MAX_OPEN_INTENTS = 20;
+
 export interface RunningVaultServer {
   localBaseUrl: string;
   port: number;
@@ -372,6 +375,12 @@ export async function createVaultHttpServer(opts: {
           return;
         }
         const parsed = StageRequestSchema.parse(JSON.parse(await readBody(req)));
+
+        const isPromotion = parsed.executor === "isolated_checkout" && parsed.mode === "execute";
+        if (!isPromotion && store.countOpenIntents() >= MAX_OPEN_INTENTS) {
+          sendJson(res, 429, { error: "Too many open intents; approve, deny or cancel some first" });
+          return;
+        }
 
         if (parsed.executor === "isolated_checkout" && parsed.mode === "prepare") {
           if (!parsed.params) {

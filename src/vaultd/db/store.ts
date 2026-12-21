@@ -395,6 +395,13 @@ export class VaultStore {
 
       const totpCheck = this.verifyAndConsumeTotpInTx(totpCode, nowMs);
       if (!totpCheck.ok) {
+        // Only a genuinely wrong or replayed code is a strike against this intent. Rejections caused
+        // by vault state (global lockout, emergency lock, not enrolled) must not burn the operator's
+        // intent, or whoever holds an approval URL could lock every intent by tripping the global limit.
+        if (totpCheck.reason !== "invalid_code" && totpCheck.reason !== "replay") {
+          this.db.exec("COMMIT");
+          return { ok: false, reason: totpCheck.reason };
+        }
         const attempts = intent.failedAttempts + 1;
         const nextStatus: IntentStatus = attempts >= MAX_INTENT_ATTEMPTS ? "locked" : "pending";
         this.db
@@ -462,6 +469,14 @@ export class VaultStore {
       )
       .get(sinceMs) as { total: number };
     return Number(row.total ?? 0);
+  }
+
+  /** Intents an operator could still be asked to approve (pending or prepared, unexpired). */
+  countOpenIntents(nowMs = Date.now()): number {
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS c FROM intents WHERE status IN ('pending', 'prepared') AND expires_at_ms >= ?")
+      .get(nowMs) as { c: number };
+    return Number(row.c);
   }
 
   getIntentById(id: string): StoredIntent | null {
