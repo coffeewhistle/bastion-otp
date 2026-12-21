@@ -62,8 +62,8 @@ openssl rand -hex 32 > ./tmp-vault/master.key
 cat > ./tmp-vault/policy.json <<'EOF'
 {
   "publicBaseUrl": "http://127.0.0.1:8787",
-  "maxPerTransactionCents": 10000,
-  "maxRolling24hCents": 25000,
+  "maxPerTransactionCents": 2000,
+  "maxRolling24hCents": 2000,
   "intentTtlSeconds": 600,
   "requireTailscaleIdentity": false,
   "allowedTailscaleUsers": [],
