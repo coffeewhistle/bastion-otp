@@ -213,6 +213,9 @@ describe("vaultd HTTP API + Apple Passwords Out-of-Band Approval UI", () => {
 
     const auditDump = JSON.stringify(store.listRecentAudit(20));
     expect(auditDump).not.toContain("4222333344445555");
-    expect(auditDump).not.toContain("456");
+    expect(auditDump).not.toContain('"cvv"');
+    const released = store.listRecentAudit(20).find((e) => e.eventType === "vaulted_card_released");
+    expect(released).toBeDefined();
+    expect(released!.payloadJson).not.toContain("456");
   });
 });

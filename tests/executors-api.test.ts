@@ -40,6 +40,21 @@ describe("virtual_card & secret_http executors", () => {
         return;
       }
 
+      if (req.url === "/porkbun-mock" && req.method === "POST") {
+        const parsed = JSON.parse(rawBody) as Record<string, unknown>;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            status: "SUCCESS",
+            echoedApiKey: parsed.apikey,
+            echoedSecret: parsed.secretapikey,
+            cost: parsed.cost,
+            agreeToTerms: parsed.agreeToTerms,
+          }),
+        );
+        return;
+      }
+
       res.writeHead(404).end();
     });
 
@@ -105,6 +120,35 @@ describe("virtual_card & secret_http executors", () => {
 
     expect(res.status).toBe(200);
     expect(res.bodyText).not.toContain("cf_live_token_xyz987");
+    expect(res.bodyText).toContain("[REDACTED]");
+  });
+
+  it("injects multi-key json_fields secrets (e.g. Porkbun apikey + secretapikey) and scrubs every field from responses", async () => {
+    const host = new URL(baseUrl).host;
+    const secretJson = JSON.stringify({
+      __bastion_secret: "json_fields",
+      fields: {
+        apikey: "pk1_test_alpha_12345",
+        secretapikey: "sk1_test_omega_98765",
+      },
+    });
+
+    const res = await executeSecretHttp({
+      secretValue: secretJson,
+      allowedHosts: [host],
+      input: {
+        secretAlias: "porkbun",
+        method: "POST",
+        url: `${baseUrl}/porkbun-mock`,
+        body: JSON.stringify({ cost: 1108, agreeToTerms: "yes" }),
+      },
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.bodyText).not.toContain("pk1_test_alpha_12345");
+    expect(res.bodyText).not.toContain("sk1_test_omega_98765");
+    expect(res.bodyText).toContain('"cost":1108');
+    expect(res.bodyText).toContain('"agreeToTerms":"yes"');
     expect(res.bodyText).toContain("[REDACTED]");
   });
 });
