@@ -57,7 +57,7 @@ export function renderApprovalPage(params: {
     .preview img { width: 100%; border-radius: 10px; border: 1px solid #374151; margin-bottom: 14px; }
     .error { background: #451a1a; border: 1px solid #dc2626; color: #fecaca; padding: 10px 12px; border-radius: 10px; margin-bottom: 14px; font-size: 14px; }
     .totp-input { width: 100%; box-sizing: border-box; font-size: 28px; letter-spacing: 0.3em; text-align: center; padding: 12px; border-radius: 12px; border: 1px solid #3b82f6; background: #090d14; color: #fff; margin-bottom: 14px; }
-    .actions { display: flex; gap: 10px; }
+    .actions { display: flex; flex-direction: row-reverse; gap: 10px; }
     button { flex: 1; padding: 13px; border-radius: 12px; border: none; font-size: 15px; font-weight: 600; cursor: pointer; }
     .approve { background: #2563eb; color: white; }
     .deny { background: #1f2937; color: #fca5a5; border: 1px solid #374151; flex: 0.45; }
@@ -91,8 +91,8 @@ export function renderApprovalPage(params: {
                autofocus
              />
              <div class="actions">
-               <button class="deny" type="submit" name="decision" value="deny" formnovalidate>Deny</button>
                <button class="approve" type="submit" name="decision" value="approve">Approve</button>
+               <button class="deny" type="submit" name="decision" value="deny" formnovalidate>Deny</button>
              </div>
            </form>`
         : `<div class="error">Intent is <strong>${escapeHtml(intent.status)}</strong> and can no longer be approved.</div>`
