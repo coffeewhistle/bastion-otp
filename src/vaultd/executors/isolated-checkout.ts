@@ -19,7 +19,7 @@ export const PrepareCheckoutSchema = z.object({
 
 export type PrepareCheckoutInput = z.infer<typeof PrepareCheckoutSchema>;
 
-const NON_USD_MARKER = /[€£¥₹₩₽₺฿₫₪₱]|(?<![A-Za-z])(?:EUR|GBP|CAD|AUD|NZD|JPY|CNY|MXN|CHF|INR|BRL)(?![A-Za-z])|\b(?!US\$)[A-Za-z]{1,2}\$/;
+const NON_USD_MARKER = /[€£¥₹₩₽₺฿₫₪₱]|(?<![A-Za-z])(?:EUR|GBP|CAD|AUD|NZD|JPY|CNY|MXN|CHF|INR|BRL|HKD|SGD|TWD|KRW|ARS|CLP|COP|SEK|NOK|DKK)(?![A-Za-z])|\b(?!US\$)[A-Za-z]{1,2}\$/;
 const AMOUNT = "(\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.(\\d+))?";
 // An amount only counts when it is explicitly marked as dollars: "$20", "US$20", "USD 20" or "20 USD".
 const USD_AMOUNT_RE = new RegExp(`(?:US\\$|(?<![A-Za-z])\\$|\\bUSD)\\s*${AMOUNT}|${AMOUNT}\\s*USD\\b`, "gi");
@@ -27,7 +27,8 @@ const USD_AMOUNT_RE = new RegExp(`(?:US\\$|(?<![A-Za-z])\\$|\\bUSD)\\s*${AMOUNT}
 /**
  * Parses a USD amount into integer cents, failing closed on anything ambiguous:
  * non-USD currencies, amounts without a dollar marker, 1 or 3+ decimal places, and text that holds
- * more than one distinct dollar amount (e.g. "Subtotal $10.00 Total $25.00").
+ * more than one distinct dollar amount (e.g. "Subtotal $10.00 Total $25.00"), and amounts that run
+ * into further digits ("$12,50", "$1 234.00", "$19 99"), which would otherwise be under-read.
  * The same amount repeated (e.g. a visible and a screen-reader copy) is accepted.
  */
 export function parseUsdToCents(rawText: string): number {
@@ -40,6 +41,11 @@ export function parseUsdToCents(rawText: string): number {
     const whole = m[1] ?? m[3];
     const frac = m[1] !== undefined ? m[2] : m[4];
     if (whole === undefined) continue;
+    const before = text.slice(0, m.index);
+    const after = text.slice(m.index + m[0].length);
+    if (/^[\s.,'’·]*\d/.test(after) || (/^\d/.test(m[0]) && /\d[\s.,'’·]*$/.test(before))) {
+      throw new Error("Checkout total uses an ambiguous number format; refusing to guess");
+    }
     if (frac !== undefined && frac.length !== 2) {
       throw new Error("Checkout total must have whole dollars or exactly two decimal places");
     }
