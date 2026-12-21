@@ -11,6 +11,7 @@ import {
   verifyTotpWithWindow,
 } from "../vaultd/crypto/totp.js";
 import { VaultStore } from "../vaultd/db/store.js";
+import { checkPolicyFile } from "../vaultd/policy/policy.js";
 
 async function defaultReadStdin(): Promise<string> {
   const chunks: Buffer[] = [];
@@ -24,7 +25,16 @@ export async function runAdminCommand(
 ): Promise<string> {
   const [cmd, ...rest] = args;
   if (!cmd || cmd === "--help" || cmd === "-h" || cmd === "help") {
-    return "Usage: bastion-admin <init-client-token | enroll | card-set | card-delete | secret-set | secret-list | secret-delete | emergency-lock [on|off] | audit-verify>";
+    return "Usage: bastion-admin <init-client-token | enroll | card-set | card-delete | secret-set | secret-list | secret-delete | emergency-lock [on|off] | audit-verify | policy-check [path]>";
+  }
+
+  // Runs before any key/database access: policy-check needs neither master.key nor vault.db.
+  if (cmd === "policy-check") {
+    const policyPath = rest[0] ?? process.env.BASTION_POLICY_FILE ?? "/etc/bastion-otp/policy.json";
+    const { warnings } = checkPolicyFile(policyPath);
+    const header = `Policy OK: ${policyPath}`;
+    if (warnings.length === 0) return `${header}\nNo warnings.`;
+    return `${header}\n${warnings.length} warning(s):\n${warnings.map((w) => `  ! ${w}`).join("\n")}`;
   }
 
   const dataDir = envOpts?.dataDir ?? process.env.BASTION_DATA_DIR ?? "/var/lib/bastion-otp";
@@ -153,7 +163,7 @@ export async function runAdminCommand(
     }
 
     throw new Error(
-      "Commands: init-client-token | enroll | card-set | card-delete | secret-set | secret-list | secret-delete | emergency-lock [on|off] | audit-verify",
+      "Commands: init-client-token | enroll | card-set | card-delete | secret-set | secret-list | secret-delete | emergency-lock [on|off] | audit-verify | policy-check [path]",
     );
   } finally {
     store.close();

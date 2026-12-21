@@ -35,6 +35,9 @@ const StageRequestSchema = z.discriminatedUnion("executor", [
   }),
 ]);
 
+/** Upper bound on simultaneously open intents; stops a runaway agent from flooding the operator's phone. */
+export const MAX_OPEN_INTENTS = 20;
+
 export interface RunningVaultServer {
   localBaseUrl: string;
   port: number;
@@ -55,6 +58,7 @@ export async function createVaultHttpServer(opts: {
   const csrfSecret = randomBytes(32);
   const intentEvents = new EventEmitter();
   intentEvents.setMaxListeners(100);
+  const checkoutHostPolicy = { allowedHosts: policy.allowedCheckoutHosts, allowPrivate: false };
   const accountName = opts.accountName ?? process.env.BASTION_ACCOUNT_NAME ?? "admin";
 
   function makeCsrf(approvalToken: string): string {
@@ -199,6 +203,7 @@ export async function createVaultHttpServer(opts: {
           userDataDir: browserProfileDir,
           approvedTotalCents: intent.maxAmountCents,
           input: parsedParams,
+          hostPolicy: checkoutHostPolicy,
         });
         return store.completeIntent(intent.id, receipt);
       }
@@ -373,6 +378,12 @@ export async function createVaultHttpServer(opts: {
         }
         const parsed = StageRequestSchema.parse(JSON.parse(await readBody(req)));
 
+        const isPromotion = parsed.executor === "isolated_checkout" && parsed.mode === "execute";
+        if (!isPromotion && store.countOpenIntents() >= MAX_OPEN_INTENTS) {
+          sendJson(res, 429, { error: "Too many open intents; approve, deny or cancel some first" });
+          return;
+        }
+
         if (parsed.executor === "isolated_checkout" && parsed.mode === "prepare") {
           if (!parsed.params) {
             sendJson(res, 400, { error: "Missing checkout params" });
@@ -381,6 +392,7 @@ export async function createVaultHttpServer(opts: {
           const quote = await prepareIsolatedCheckout({
             userDataDir: browserProfileDir,
             input: parsed.params,
+            hostPolicy: checkoutHostPolicy,
           });
           const policyCheck = checkSpendAndIdentityPolicy({
             policy,
@@ -415,9 +427,23 @@ export async function createVaultHttpServer(opts: {
             sendJson(res, 400, { error: "Missing preparedIntentId" });
             return;
           }
+          const prepared = store.getIntentById(parsed.preparedIntentId);
+          if (prepared && prepared.status === "prepared") {
+            // Re-check caps at promotion: prepared quotes may have been taken before other spend landed.
+            const recheck = checkSpendAndIdentityPolicy({
+              policy,
+              executor: "isolated_checkout",
+              requestedAmountCents: prepared.maxAmountCents,
+              currentRolling24hCents: store.sumRolling24hSpendCents(Date.now(), prepared.id),
+            });
+            if (!recheck.allowed) {
+              sendJson(res, 403, { error: recheck.reason });
+              return;
+            }
+          }
           const promoted = store.promotePreparedIntentToPending(parsed.preparedIntentId, policy.intentTtlSeconds);
           if (!promoted) {
-            sendJson(res, 404, { error: "Prepared intent not found or already used" });
+            sendJson(res, 404, { error: "Prepared intent not found, expired, or already used" });
             return;
           }
           const out = serializeIntentForClient(promoted);

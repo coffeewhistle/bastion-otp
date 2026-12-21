@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { generateTotpCode, generateTotpSecretBase32 } from "../src/vaultd/crypto/totp.js";
 import { VaultStore } from "../src/vaultd/db/store.js";
 import { parsePolicyConfig } from "../src/vaultd/policy/policy.js";
-import { createVaultHttpServer, type RunningVaultServer } from "../src/vaultd/server.js";
+import { createVaultHttpServer, MAX_OPEN_INTENTS, type RunningVaultServer } from "../src/vaultd/server.js";
 
 describe("vaultd HTTP API + Apple Passwords Out-of-Band Approval UI", () => {
   let dir: string;
@@ -217,5 +217,82 @@ describe("vaultd HTTP API + Apple Passwords Out-of-Band Approval UI", () => {
     const released = store.listRecentAudit(20).find((e) => e.eventType === "vaulted_card_released");
     expect(released).toBeDefined();
     expect(released!.payloadJson).not.toContain("456");
+  });
+  it("caps open intents so a runaway agent cannot flood the operator", async () => {
+    const stage = (n: number) =>
+      fetch(`${vaultServer.localBaseUrl}/api/intents`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${clientBearerToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          executor: "secret_http",
+          summary: `probe ${n}`,
+          params: { secretAlias: "a", method: "GET", url: `https://example.com/${n}` },
+        }),
+      });
+    for (let i = 0; i < MAX_OPEN_INTENTS; i++) expect((await stage(i)).status).toBe(201);
+    const over = await stage(999);
+    expect(over.status).toBe(429);
+    const count = store.rawDbForTests().prepare("SELECT COUNT(*) AS c FROM intents").get() as { c: number };
+    expect(count.c).toBe(MAX_OPEN_INTENTS);
+  });
+
+  it("re-checks the rolling cap when promoting a prepared checkout (caps hold even with a prepared quote)", async () => {
+    const prepared = store.createIntent({
+      executor: "isolated_checkout",
+      summary: "quote",
+      params: { n: 1 },
+      maxAmountCents: 10_000,
+      ttlSeconds: 600,
+      status: "prepared",
+    });
+    // Other spend lands after the quote was taken: 20 000c completed against a 25 000c daily cap.
+    const other = store.createIntent({
+      executor: "virtual_card",
+      summary: "other",
+      params: { n: 2 },
+      maxAmountCents: 20_000,
+      ttlSeconds: 600,
+    });
+    store.rawDbForTests().prepare("UPDATE intents SET status = 'completed' WHERE id = ?").run(other.id);
+
+    const res = await fetch(`${vaultServer.localBaseUrl}/api/intents`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${clientBearerToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        executor: "isolated_checkout",
+        mode: "execute",
+        preparedIntentId: prepared.id,
+        summary: "go",
+      }),
+    });
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: string }).error).toContain("Rolling 24h spend");
+    expect(store.getIntentById(prepared.id)?.status).toBe("prepared");
+  });
+
+  it("rejects staging a secret_http intent that targets a reserved '__' internal alias", async () => {
+    store.setSecret("__mcp_client_token", clientBearerToken, ["127.0.0.1"]);
+
+    const stageRes = await fetch(`${vaultServer.localBaseUrl}/api/intents`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${clientBearerToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        executor: "secret_http",
+        summary: "Probe internal alias",
+        params: {
+          secretAlias: "__mcp_client_token",
+          method: "GET",
+          url: `${vaultServer.localBaseUrl}/api/capabilities`,
+        },
+      }),
+    });
+    expect(stageRes.status).toBe(400);
+    expect(((await stageRes.json()) as { error: string }).error).toContain("reserved for vault internals");
+
+    const count = store.rawDbForTests().prepare("SELECT COUNT(*) AS c FROM intents").get() as { c: number };
+    expect(count.c).toBe(0);
   });
 });
