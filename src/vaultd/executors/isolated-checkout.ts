@@ -1,5 +1,6 @@
 import { chromium } from "playwright";
 import * as z from "zod";
+import { assertCheckoutUrlAllowed, type CheckoutHostPolicy } from "./checkout-hosts.js";
 
 const HttpUrlSchema = z
   .string()
@@ -67,6 +68,7 @@ export function parseUsdToCents(rawText: string): number {
 export async function prepareIsolatedCheckout(params: {
   userDataDir: string;
   input: PrepareCheckoutInput;
+  hostPolicy?: CheckoutHostPolicy;
 }): Promise<{
   scrapedTotalCents: number;
   scrapedTotalRaw: string;
@@ -74,6 +76,7 @@ export async function prepareIsolatedCheckout(params: {
   screenshotBase64: string;
 }> {
   const valid = PrepareCheckoutSchema.parse(params.input);
+  assertCheckoutUrlAllowed(valid.checkoutUrl, params.hostPolicy, "Checkout URL");
   const context = await chromium.launchPersistentContext(params.userDataDir, {
     headless: true,
     viewport: { width: 1280, height: 900 },
@@ -81,6 +84,7 @@ export async function prepareIsolatedCheckout(params: {
   try {
     const page = context.pages()[0] ?? (await context.newPage());
     await page.goto(valid.checkoutUrl, { waitUntil: "domcontentloaded", timeout: 25_000 });
+    assertCheckoutUrlAllowed(page.url(), params.hostPolicy, "Post-navigation page");
     const totalLocator = page.locator(valid.totalSelector).first();
     await totalLocator.waitFor({ state: "visible", timeout: 10_000 });
     await page.locator(valid.submitSelector).first().waitFor({ state: "visible", timeout: 10_000 });
@@ -109,11 +113,13 @@ export async function executeIsolatedCheckout(params: {
   userDataDir: string;
   approvedTotalCents: number;
   input: Omit<PrepareCheckoutInput, "maxExpectedCents">;
+  hostPolicy?: CheckoutHostPolicy;
 }): Promise<{
   finalTotalCents: number;
   confirmationText: string;
   receiptScreenshotBase64: string;
 }> {
+  assertCheckoutUrlAllowed(params.input.checkoutUrl, params.hostPolicy, "Checkout URL");
   const context = await chromium.launchPersistentContext(params.userDataDir, {
     headless: true,
     viewport: { width: 1280, height: 900 },
@@ -121,6 +127,7 @@ export async function executeIsolatedCheckout(params: {
   try {
     const page = context.pages()[0] ?? (await context.newPage());
     await page.goto(params.input.checkoutUrl, { waitUntil: "domcontentloaded", timeout: 25_000 });
+    assertCheckoutUrlAllowed(page.url(), params.hostPolicy, "Post-navigation page");
     const totalLocator = page.locator(params.input.totalSelector).first();
     await totalLocator.waitFor({ state: "visible", timeout: 10_000 });
 
