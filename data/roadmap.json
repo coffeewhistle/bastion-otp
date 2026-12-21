@@ -91,7 +91,7 @@
         },
         {
           "slug": "checkout-currency-and-zero-cent-parsing",
-          "status": "open",
+          "status": "done",
           "tier": 2,
           "title": "Harden checkout total parsing (whole dollars, whitespace, multiple matches)",
           "summary": "Handle formats like '$20', 'USD 1,234.56', and reject ambiguous strings containing multiple different prices so price-drift checks never pick the wrong number.",
