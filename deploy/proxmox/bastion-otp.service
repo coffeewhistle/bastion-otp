@@ -1,0 +1,32 @@
+[Unit]
+Description=BastionOTP TOTP Permission Gatekeeper
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bastion
+Group=bastion
+WorkingDirectory=/opt/bastion-otp
+Environment=NODE_ENV=production
+Environment=BASTION_DATA_DIR=/var/lib/bastion-otp
+Environment=BASTION_POLICY_FILE=/etc/bastion-otp/policy.json
+Environment=BASTION_PORT=8787
+Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/bastion-otp-browsers
+LoadCredential=master_key:/etc/bastion-otp/master.key
+ExecStart=/usr/bin/node /opt/bastion-otp/dist/vaultd/main.js
+Restart=on-failure
+RestartSec=3
+
+# systemd sandboxing
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/bastion-otp
+CapabilityBoundingSet=
+LockPersonality=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

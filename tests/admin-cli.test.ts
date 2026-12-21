@@ -1,0 +1,47 @@
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { runAdminCommand } from "../src/admin/cli.js";
+import { generateTotpCode, generateTotpSecretBase32 } from "../src/vaultd/crypto/totp.js";
+
+describe("bastion-admin CLI operations", () => {
+  let dir: string;
+  let keyFile: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "bastion-adm-"));
+    keyFile = join(dir, "master.key");
+    writeFileSync(keyFile, randomBytes(32).toString("hex"), "utf8");
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("initializes client token, enrolls TOTP with live code confirmation, sets secrets, and verifies audit chain", async () => {
+    const tokenOut = await runAdminCommand(["init-client-token"], { dataDir: dir, keyFile });
+    expect(tokenOut).toMatch(/BASTION_CLIENT_TOKEN=/);
+
+    const presetSeed = generateTotpSecretBase32();
+    const liveCode = generateTotpCode(presetSeed);
+    const enrollOut = await runAdminCommand(
+      ["enroll", "--account", "operator", "--seed", presetSeed, "--verify-code", liveCode],
+      { dataDir: dir, keyFile },
+    );
+    expect(enrollOut).toContain("otpauth://totp/BastionOTP:operator");
+    expect(enrollOut).toContain("TOTP enrollment active");
+
+    await runAdminCommand(["secret-set", "privacy_api_key", "priv_123", "api.privacy.com"], {
+      dataDir: dir,
+      keyFile,
+    });
+    const listOut = await runAdminCommand(["secret-list"], { dataDir: dir, keyFile });
+    expect(listOut).toContain("privacy_api_key");
+    expect(listOut).not.toContain("priv_123");
+
+    const auditOut = await runAdminCommand(["audit-verify"], { dataDir: dir, keyFile });
+    expect(auditOut).toContain("Audit chain intact");
+  });
+});

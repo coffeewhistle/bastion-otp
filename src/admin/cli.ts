@@ -1,0 +1,139 @@
+#!/usr/bin/env node
+import { randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { createInterface } from "node:readline/promises";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import QRCode from "qrcode";
+import {
+  buildApplePasswordsOtpAuthUri,
+  generateTotpSecretBase32,
+  verifyTotpWithWindow,
+} from "../vaultd/crypto/totp.js";
+import { VaultStore } from "../vaultd/db/store.js";
+
+export async function runAdminCommand(
+  args: string[],
+  envOpts?: { dataDir?: string; keyFile?: string },
+): Promise<string> {
+  const [cmd, ...rest] = args;
+  if (!cmd || cmd === "--help" || cmd === "-h" || cmd === "help") {
+    return "Usage: bastion-admin <init-client-token | enroll | secret-set | secret-list | secret-delete | emergency-lock [on|off] | audit-verify>";
+  }
+
+  const dataDir = envOpts?.dataDir ?? process.env.BASTION_DATA_DIR ?? "/var/lib/bastion-otp";
+  const keyFile = envOpts?.keyFile ?? process.env.BASTION_MASTER_KEY_FILE ?? "/etc/bastion-otp/master.key";
+  mkdirSync(dataDir, { recursive: true });
+  const keyBytes = readFileSync(keyFile);
+  const masterKey = keyBytes.length === 32 ? keyBytes : Buffer.from(keyBytes.toString("utf8").trim(), "hex");
+  if (masterKey.length !== 32) {
+    throw new Error(`Master key at ${keyFile} must be 32 raw bytes or 64 hex characters`);
+  }
+  const store = new VaultStore(join(dataDir, "vault.db"), masterKey);
+
+  try {
+
+    if (cmd === "init-client-token") {
+      const token = `bastion_${randomBytes(32).toString("base64url")}`;
+      store.setSecret("__mcp_client_token", token, ["localhost"]);
+      return `MCP Client Bearer Token generated (save on your workstation):\nBASTION_CLIENT_TOKEN=${token}`;
+    }
+
+    if (cmd === "enroll") {
+      const accountIdx = rest.indexOf("--account");
+      const accountName = accountIdx >= 0 ? rest[accountIdx + 1]! : (process.env.BASTION_ACCOUNT_NAME ?? "admin");
+      const seedIdx = rest.indexOf("--seed");
+      const secretBase32 = seedIdx >= 0 ? rest[seedIdx + 1]! : generateTotpSecretBase32();
+      const verifyIdx = rest.indexOf("--verify-code");
+
+      const uri = buildApplePasswordsOtpAuthUri({
+        accountName,
+        issuer: "BastionOTP",
+        secretBase32,
+      });
+      const qrAscii = await QRCode.toString(uri, { type: "terminal", small: true });
+
+      let codeToVerify = verifyIdx >= 0 ? rest[verifyIdx + 1]! : "";
+      if (!codeToVerify) {
+        process.stdout.write(
+          `\nScan this QR code with your authenticator app (Apple Passwords, 1Password, Bitwarden, Google Authenticator, Authy):\n\n${qrAscii}\nURI: ${uri}\nSetup Key: ${secretBase32}\n\n`,
+        );
+        const rl = createInterface({ input: process.stdin, output: process.stdout });
+        codeToVerify = await rl.question("Enter 6-digit code from your authenticator app to activate: ");
+        rl.close();
+      }
+
+      const check = verifyTotpWithWindow({
+        secretBase32,
+        code: codeToVerify,
+        lastConsumedStep: null,
+      });
+      if (!check.valid) {
+        throw new Error(`Verification failed (${check.reason}). Enrollment NOT saved.`);
+      }
+      store.enrollTotp(accountName, secretBase32);
+      return `${qrAscii}\n${uri}\nTOTP enrollment active for '${accountName}'.`;
+    }
+
+    if (cmd === "secret-set") {
+      const [alias, value, hostsCsv] = rest;
+      if (!alias || !value) {
+        throw new Error("Usage: bastion-admin secret-set <alias> <value> [comma-separated-allowed-hosts]");
+      }
+      const hosts = (hostsCsv ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+      store.setSecret(alias, value, hosts);
+      return `Saved secret '${alias}' (allowedHosts: ${hosts.join(", ") || "none"})`;
+    }
+
+    if (cmd === "secret-list") {
+      const items = store.listSecretAliases().filter((s) => !s.alias.startsWith("__"));
+      return items.length === 0
+        ? "No user secrets stored."
+        : items.map((i) => `${i.alias} -> [${i.allowedHosts.join(", ")}]`).join("\n");
+    }
+
+    if (cmd === "secret-delete") {
+      const [alias] = rest;
+      if (!alias) throw new Error("Usage: bastion-admin secret-delete <alias>");
+      return store.deleteSecret(alias) ? `Deleted '${alias}'.` : `Secret '${alias}' not found.`;
+    }
+
+    if (cmd === "emergency-lock") {
+      const lock = rest[0] !== "off";
+      store.setEmergencyLock(lock);
+      return `Emergency lock is now ${lock ? "ENABLED (all approvals blocked)" : "DISABLED"}.`;
+    }
+
+    if (cmd === "audit-verify") {
+      const result = store.verifyAuditChain();
+      if (!result.valid) {
+        throw new Error(`TAMPER DETECTED at audit event #${result.brokenAtId}`);
+      }
+      return `Audit chain intact (${result.count} events verified).`;
+    }
+
+    throw new Error(
+      "Commands: init-client-token | enroll | secret-set | secret-list | secret-delete | emergency-lock [on|off] | audit-verify",
+    );
+  } finally {
+    store.close();
+  }
+}
+
+const isMain = (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url;
+  } catch {
+    return false;
+  }
+})();
+
+if (isMain) {
+  runAdminCommand(process.argv.slice(2))
+    .then((out) => console.log(out))
+    .catch((err) => {
+      console.error("ERROR:", err instanceof Error ? err.message : err);
+      process.exit(1);
+    });
+}

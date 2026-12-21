@@ -1,0 +1,49 @@
+{
+  "name": "bastion-otp",
+  "version": "0.1.0",
+  "description": "Disposable, airgapped MCP permission gatekeeper and execution vault with express RFC 6238 TOTP authentication from any authenticator app.",
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/coffeewhistle/bastion-otp.git"
+  },
+  "type": "module",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "totp",
+    "ai-agents",
+    "security",
+    "vault",
+    "proxmox",
+    "tailscale",
+    "claude-code",
+    "opencode"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "bin": {
+    "bastion-vaultd": "./dist/vaultd/main.js",
+    "bastion-admin": "./dist/admin/cli.js",
+    "bastion-mcp": "./dist/mcp/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.0.0",
+    "playwright": "^1.52.0",
+    "qrcode": "^1.5.4",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "@types/qrcode": "^1.5.5",
+    "typescript": "^5.8.0",
+    "vitest": "^3.0.0"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "publicBaseUrl": "https://bastion.YOUR-TAILNET.ts.net",
+  "maxPerTransactionCents": 15000,
+  "maxRolling24hCents": 30000,
+  "intentTtlSeconds": 600,
+  "requireTailscaleIdentity": true,
+  "allowedTailscaleUsers": ["YOUR-EMAIL@example.com"],
+  "enabledExecutors": ["virtual_card", "isolated_checkout", "secret_http"]
+}
